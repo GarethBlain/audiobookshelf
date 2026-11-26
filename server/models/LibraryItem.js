@@ -477,6 +477,19 @@ class LibraryItem extends Model {
       }
       Logger.debug(`Loaded ${mediaFinishedPayload.items.length} of ${mediaFinishedPayload.count} items for "Listen/Read Again" in ${mediaFinishedResult.elapsedSeconds}s`)
 
+      // "Finished, Not Rated" shelf
+      const finishedUnratedPayload = await this.sequelize.models.review.getFinishedUnratedShelf(library, user, limit)
+      if (finishedUnratedPayload.libraryItems.length) {
+        shelves.push({
+          id: 'finished-unrated',
+          label: 'Finished, Not Rated',
+          labelStringKey: 'LabelFinishedNotRated',
+          type: 'book',
+          entities: finishedUnratedPayload.libraryItems,
+          total: finishedUnratedPayload.count
+        })
+      }
+
       const newestAuthorsPayload = newestAuthorsResult.payload
       // "Newest Authors" shelf
       if (newestAuthorsPayload.authors.length) {

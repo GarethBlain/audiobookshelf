@@ -1,0 +1,327 @@
+const { expect } = require('chai')
+const { Sequelize } = require('sequelize')
+const sinon = require('sinon')
+
+const Database = require('../../../server/Database')
+const ApiRouter = require('../../../server/routers/ApiRouter')
+const ReviewController = require('../../../server/controllers/ReviewController')
+const ApiCacheManager = require('../../../server/managers/ApiCacheManager')
+const Auth = require('../../../server/Auth')
+const Logger = require('../../../server/Logger')
+
+describe('ReviewController', () => {
+  /** @type {ApiRouter} */
+  let apiRouter
+  let library
+  let libraryFolder
+  let book
+  let libraryItem
+  let author
+  let series
+  let user
+  let otherUser
+
+  const permissions = { accessAllLibraries: true, accessAllTags: true, accessExplicitContent: true, update: true, delete: true }
+
+  async function createBook(title, { asin = null, authorName = 'Test Author', seriesName = null } = {}) {
+    const newBook = await Database.bookModel.create({ title, asin, audioFiles: [], tags: [], narrators: [], genres: [], chapters: [] })
+    const newLibraryItem = await Database.libraryItemModel.create({ libraryFiles: [], mediaId: newBook.id, mediaType: 'book', libraryId: library.id, libraryFolderId: libraryFolder.id })
+    let newAuthor = await Database.authorModel.findOne({ where: { name: authorName, libraryId: library.id } })
+    if (!newAuthor) newAuthor = await Database.authorModel.create({ name: authorName, libraryId: library.id })
+    await Database.bookAuthorModel.create({ bookId: newBook.id, authorId: newAuthor.id })
+    let newSeries = null
+    if (seriesName) {
+      newSeries = await Database.seriesModel.create({ name: seriesName, libraryId: library.id })
+      await Database.bookSeriesModel.create({ bookId: newBook.id, seriesId: newSeries.id })
+    }
+    return { book: newBook, libraryItem: newLibraryItem, author: newAuthor, series: newSeries }
+  }
+
+  function fakeRes() {
+    return {
+      status: sinon.stub().returnsThis(),
+      send: sinon.spy(),
+      sendStatus: sinon.spy(),
+      json: sinon.spy()
+    }
+  }
+
+  /**
+   * Run the entity middleware, then the handler if the middleware passed
+   */
+  async function call(handler, reqUser, method, entityType, entityId, body = {}) {
+    const req = { method, user: reqUser, params: { entityType, entityId }, body }
+    const res = fakeRes()
+    let passed = false
+    await ReviewController.entityMiddleware.bind(apiRouter)(req, res, () => (passed = true))
+    if (passed) await handler.bind(apiRouter)(req, res)
+    return res
+  }
+
+  beforeEach(async () => {
+    global.ServerSettings = { reviewsEnabled: true }
+    Database.sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false })
+    Database.sequelize.uppercaseFirst = (str) => (str ? `${str[0].toUpperCase()}${str.substr(1)}` : '')
+    await Database.buildModels()
+
+    apiRouter = new ApiRouter({
+      auth: new Auth(),
+      apiCacheManager: new ApiCacheManager()
+    })
+
+    sinon.stub(Logger, 'info')
+    sinon.stub(Logger, 'warn')
+    sinon.stub(Logger, 'debug')
+
+    library = await Database.libraryModel.create({ name: 'Test Library', mediaType: 'book' })
+    libraryFolder = await Database.libraryFolderModel.create({ path: '/test', libraryId: library.id })
+    ;({ book, libraryItem, author, series } = await createBook('Test Book', { asin: 'B000TEST01', seriesName: 'Test Series' }))
+
+    user = await Database.userModel.create({ username: 'reader', type: 'user', isActive: true, permissions })
+    otherUser = await Database.userModel.create({ username: 'other', type: 'user', isActive: true, permissions })
+  })
+
+  afterEach(async () => {
+    sinon.restore()
+    await Database.sequelize.sync({ force: true })
+  })
+
+  describe('updateForEntity', () => {
+    it('should create a review with a snapshot of the book', async () => {
+      const res = await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4, publicReview: ' Great story ', privateRating: 2, privateNotes: 'Author waffles' })
+
+      expect(res.json.calledOnce).to.be.true
+      const { review } = res.json.firstCall.args[0]
+      expect(review.publicRating).to.equal(4)
+      expect(review.publicReview).to.equal('Great story')
+      expect(review.privateRating).to.equal(2)
+      expect(review.privateNotes).to.equal('Author waffles')
+
+      const stored = await Database.reviewModel.findByPk(review.id)
+      expect(stored.title).to.equal('Test Book')
+      expect(stored.authorName).to.equal('Test Author')
+      expect(stored.asin).to.equal('B000TEST01')
+    })
+
+    it('should replace an existing review instead of adding a second one', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4 })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 5 })
+
+      const reviews = await Database.reviewModel.findAll({ where: { userId: user.id } })
+      expect(reviews).to.have.length(1)
+      expect(reviews[0].publicRating).to.equal(5)
+    })
+
+    it('should remove the review when every field is cleared', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4 })
+      const res = await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: null, publicReview: '  ' })
+
+      expect(res.json.firstCall.args[0].review).to.be.null
+      expect(await Database.reviewModel.count()).to.equal(0)
+    })
+
+    it('should reject invalid ratings and text', async () => {
+      for (const body of [{ publicRating: 6 }, { privateRating: 0 }, { publicRating: 3.5 }, { publicRating: '4' }, { publicReview: 'x'.repeat(10001) }, { privateNotes: 42 }]) {
+        const res = await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, body)
+        expect(res.status.calledWith(400), JSON.stringify(body)).to.be.true
+      }
+      expect(await Database.reviewModel.count()).to.equal(0)
+    })
+
+    it('should review authors and series', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'author', author.id, { privateRating: 5 })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'series', series.id, { publicRating: 3 })
+
+      const authorReview = await Database.reviewModel.findOne({ where: { entityType: 'author' } })
+      expect(authorReview.title).to.equal('Test Author')
+      const seriesReview = await Database.reviewModel.findOne({ where: { entityType: 'series' } })
+      expect(seriesReview.title).to.equal('Test Series')
+    })
+  })
+
+  describe('getForEntity', () => {
+    it('should keep private parts private and average public ratings', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4, publicReview: 'Great', privateRating: 1, privateNotes: 'Secret' })
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicRating: 2, privateNotes: 'Other secret' })
+
+      const res = await call(ReviewController.getForEntity, otherUser, 'GET', 'book', book.id)
+      const payload = res.json.firstCall.args[0]
+
+      expect(payload.mine.privateNotes).to.equal('Other secret')
+      expect(payload.reviews).to.have.length(1)
+      expect(payload.reviews[0]).to.deep.include({ username: 'reader', rating: 4, review: 'Great' })
+      expect(JSON.stringify(payload.reviews)).to.not.include('Secret')
+      expect(payload.averageRating).to.equal(3)
+      expect(payload.ratingCount).to.equal(2)
+    })
+
+    it('should not list another user review that only has private parts', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { privateRating: 5, privateNotes: 'Mine only' })
+
+      const res = await call(ReviewController.getForEntity, otherUser, 'GET', 'book', book.id)
+      const payload = res.json.firstCall.args[0]
+      expect(payload.reviews).to.have.length(0)
+      expect(payload.ratingCount).to.equal(0)
+    })
+
+    it('should include the user ratings of the book author and series', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'author', author.id, { publicRating: 5, privateRating: 2 })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'series', series.id, { privateRating: 4 })
+
+      const res = await call(ReviewController.getForEntity, user, 'GET', 'book', book.id)
+      const { related } = res.json.firstCall.args[0]
+
+      expect(related).to.have.length(2)
+      expect(related.find((r) => r.entityType === 'author')).to.deep.include({ entityId: author.id, name: 'Test Author', myPublicRating: 5, myPrivateRating: 2, averageRating: 5 })
+      expect(related.find((r) => r.entityType === 'series')).to.deep.include({ entityId: series.id, name: 'Test Series', myPublicRating: null, myPrivateRating: 4 })
+    })
+
+    it('should include the authors of the books on a series', async () => {
+      const res = await call(ReviewController.getForEntity, user, 'GET', 'series', series.id)
+      const { related } = res.json.firstCall.args[0]
+      expect(related.map((r) => r.entityId)).to.deep.equal([author.id])
+    })
+
+    it('should relink a review when a removed book is added again', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 5 })
+
+      await libraryItem.destroy()
+      await book.destroy()
+      const { book: readdedBook } = await createBook('Test Book', { asin: 'B000TEST01' })
+
+      const res = await call(ReviewController.getForEntity, user, 'GET', 'book', readdedBook.id)
+      expect(res.json.firstCall.args[0].mine.publicRating).to.equal(5)
+    })
+
+    it('should not relink a review of a book that still exists', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 5 })
+      // Same title and author, different book
+      const { book: duplicateBook } = await createBook('Test Book')
+
+      const res = await call(ReviewController.getForEntity, user, 'GET', 'book', duplicateBook.id)
+      expect(res.json.firstCall.args[0].mine).to.be.null
+      const review = await Database.reviewModel.findOne()
+      expect(review.entityId).to.equal(book.id)
+    })
+
+    it('should not relink a book with the same title by a different author', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 5 })
+      await libraryItem.destroy()
+      await book.destroy()
+      const { book: otherBook } = await createBook('Test Book', { authorName: 'Someone Else' })
+
+      const res = await call(ReviewController.getForEntity, user, 'GET', 'book', otherBook.id)
+      expect(res.json.firstCall.args[0].mine).to.be.null
+    })
+  })
+
+  describe('deleteForEntity', () => {
+    it('should delete only the user review', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4 })
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicRating: 2 })
+
+      const res = await call(ReviewController.deleteForEntity, user, 'DELETE', 'book', book.id)
+      expect(res.sendStatus.calledWith(200)).to.be.true
+
+      const remaining = await Database.reviewModel.findAll()
+      expect(remaining.map((r) => r.userId)).to.deep.equal([otherUser.id])
+    })
+  })
+
+  describe('entityMiddleware', () => {
+    it('should return 404 when reviews are disabled', async () => {
+      global.ServerSettings.reviewsEnabled = false
+      const res = await call(ReviewController.getForEntity, user, 'GET', 'book', book.id)
+      expect(res.sendStatus.calledWith(404)).to.be.true
+    })
+
+    it('should return 404 for an unknown entity type or entity', async () => {
+      expect((await call(ReviewController.getForEntity, user, 'GET', 'narrator', book.id)).sendStatus.calledWith(404)).to.be.true
+      expect((await call(ReviewController.getForEntity, user, 'GET', 'book', author.id)).sendStatus.calledWith(404)).to.be.true
+    })
+
+    it('should return 404 when the user cannot access the library', async () => {
+      const restricted = await Database.userModel.create({ username: 'restricted', type: 'user', isActive: true, permissions: { ...permissions, accessAllLibraries: false, librariesAccessible: [] } })
+      for (const [entityType, entityId] of [
+        ['book', book.id],
+        ['author', author.id],
+        ['series', series.id]
+      ]) {
+        const res = await call(ReviewController.getForEntity, restricted, 'GET', entityType, entityId)
+        expect(res.sendStatus.calledWith(404), entityType).to.be.true
+      }
+    })
+
+    it('should not let guests change reviews', async () => {
+      const guest = await Database.userModel.create({ username: 'guest', type: 'guest', isActive: true, permissions })
+      const res = await call(ReviewController.updateForEntity, guest, 'PUT', 'book', book.id, { publicRating: 5 })
+      expect(res.sendStatus.calledWith(403)).to.be.true
+    })
+  })
+
+  describe('settings', () => {
+    it('should default to prompting on finish and save the user choice', async () => {
+      let res = fakeRes()
+      await ReviewController.getSettings.bind(apiRouter)({ user }, res)
+      expect(res.json.firstCall.args[0]).to.deep.equal({ promptOnFinish: true })
+
+      res = fakeRes()
+      await ReviewController.updateSettings.bind(apiRouter)({ user, body: { promptOnFinish: false } }, res)
+      expect(res.json.firstCall.args[0]).to.deep.equal({ promptOnFinish: false })
+
+      const reloaded = await Database.userModel.findByPk(user.id)
+      res = fakeRes()
+      await ReviewController.getSettings.bind(apiRouter)({ user: reloaded }, res)
+      expect(res.json.firstCall.args[0]).to.deep.equal({ promptOnFinish: false })
+    })
+
+    it('should reject a non-boolean setting', async () => {
+      const res = fakeRes()
+      await ReviewController.updateSettings.bind(apiRouter)({ user, body: { promptOnFinish: 'no' } }, res)
+      expect(res.status.calledWith(400)).to.be.true
+    })
+  })
+
+  describe('finished, not rated shelf', () => {
+    it('should list finished books without a rating, newest finish first', async () => {
+      const { book: book2, libraryItem: libraryItem2 } = await createBook('Second Book')
+      const { book: book3 } = await createBook('Third Book')
+      await Database.mediaProgressModel.create({ userId: user.id, mediaItemId: book.id, mediaItemType: 'book', isFinished: true, finishedAt: new Date('2026-01-01') })
+      await Database.mediaProgressModel.create({ userId: user.id, mediaItemId: book2.id, mediaItemType: 'book', isFinished: true, finishedAt: new Date('2026-02-01') })
+      // Rated, so not listed
+      await Database.mediaProgressModel.create({ userId: user.id, mediaItemId: book3.id, mediaItemType: 'book', isFinished: true, finishedAt: new Date('2026-03-01') })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book3.id, { privateRating: 3 })
+
+      const ids = await Database.reviewModel.getFinishedUnratedLibraryItemIds(user.id, library.id)
+      expect(ids).to.deep.equal([libraryItem2.id, libraryItem.id])
+
+      const shelf = await Database.reviewModel.getFinishedUnratedShelf(library, user, 10)
+      expect(shelf.count).to.equal(2)
+      expect(shelf.libraryItems.map((li) => li.id)).to.deep.equal([libraryItem2.id, libraryItem.id])
+    })
+
+    it('should still list a finished book that only has review text', async () => {
+      await Database.mediaProgressModel.create({ userId: user.id, mediaItemId: book.id, mediaItemType: 'book', isFinished: true, finishedAt: new Date() })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { privateNotes: 'Notes but no stars yet' })
+
+      const ids = await Database.reviewModel.getFinishedUnratedLibraryItemIds(user.id, library.id)
+      expect(ids).to.deep.equal([libraryItem.id])
+    })
+
+    it('should be empty when reviews are disabled', async () => {
+      await Database.mediaProgressModel.create({ userId: user.id, mediaItemId: book.id, mediaItemType: 'book', isFinished: true, finishedAt: new Date() })
+      global.ServerSettings.reviewsEnabled = false
+
+      const shelf = await Database.reviewModel.getFinishedUnratedShelf(library, user, 10)
+      expect(shelf.libraryItems).to.have.length(0)
+    })
+  })
+
+  describe('user removal', () => {
+    it('should delete the user reviews', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4 })
+      await user.destroy()
+      expect(await Database.reviewModel.count()).to.equal(0)
+    })
+  })
+})

@@ -36,6 +36,7 @@ const MiscController = require('../controllers/MiscController')
 const ShareController = require('../controllers/ShareController')
 const StatsController = require('../controllers/StatsController')
 const ApiKeyController = require('../controllers/ApiKeyController')
+const ReviewController = require('../controllers/ReviewController')
 
 class ApiRouter {
   constructor(Server) {
@@ -340,6 +341,15 @@ class ApiRouter {
     this.router.post('/api-keys', ApiKeyController.middleware.bind(this), ApiKeyController.create.bind(this))
     this.router.patch('/api-keys/:id', ApiKeyController.middleware.bind(this), ApiKeyController.update.bind(this))
     this.router.delete('/api-keys/:id', ApiKeyController.middleware.bind(this), ApiKeyController.delete.bind(this))
+
+    //
+    // Review Routes
+    //
+    this.router.get('/reviews/settings', ReviewController.enabledMiddleware.bind(this), ReviewController.getSettings.bind(this))
+    this.router.patch('/reviews/settings', ReviewController.enabledMiddleware.bind(this), ReviewController.updateSettings.bind(this))
+    this.router.get('/reviews/:entityType/:entityId', ReviewController.entityMiddleware.bind(this), ReviewController.getForEntity.bind(this))
+    this.router.put('/reviews/:entityType/:entityId', ReviewController.entityMiddleware.bind(this), ReviewController.updateForEntity.bind(this))
+    this.router.delete('/reviews/:entityType/:entityId', ReviewController.entityMiddleware.bind(this), ReviewController.deleteForEntity.bind(this))
 
     //
     // Misc Routes

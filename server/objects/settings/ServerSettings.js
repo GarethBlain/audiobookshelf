@@ -25,7 +25,8 @@ const PATCHABLE_SETTINGS_KEYS = new Set([
   'timeFormat',
   'language',
   'chromecastEnabled',
-  'sortingIgnorePrefix'
+  'sortingIgnorePrefix',
+  'reviewsEnabled'
 ])
 
 class ServerSettings {
@@ -75,6 +76,7 @@ class ServerSettings {
 
     // Misc Flags
     this.chromecastEnabled = false
+    this.reviewsEnabled = true
     this.dateFormat = 'MM/dd/yyyy'
     this.timeFormat = 'HH:mm'
     this.language = 'en-us'
@@ -143,6 +145,7 @@ class ServerSettings {
     this.sortingIgnorePrefix = !!settings.sortingIgnorePrefix
     this.sortingPrefixes = settings.sortingPrefixes || ['the']
     this.chromecastEnabled = !!settings.chromecastEnabled
+    this.reviewsEnabled = settings.reviewsEnabled !== false
     this.dateFormat = settings.dateFormat || 'MM/dd/yyyy'
     this.timeFormat = settings.timeFormat || 'HH:mm'
     this.language = settings.language || 'en-us'
@@ -255,6 +258,7 @@ class ServerSettings {
       sortingIgnorePrefix: this.sortingIgnorePrefix,
       sortingPrefixes: [...this.sortingPrefixes],
       chromecastEnabled: this.chromecastEnabled,
+      reviewsEnabled: this.reviewsEnabled,
       dateFormat: this.dateFormat,
       timeFormat: this.timeFormat,
       language: this.language,
