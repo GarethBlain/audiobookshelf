@@ -185,58 +185,6 @@ class Review extends Model {
   }
 
   /**
-   * Book library item ids the user has finished but not rated, most recently finished first
-   *
-   * @param {string} userId
-   * @param {string} libraryId
-   * @returns {Promise<string[]>}
-   */
-  static async getFinishedUnratedLibraryItemIds(userId, libraryId) {
-    const rows = await this.sequelize.query(
-      `SELECT li.id FROM mediaProgresses mp
-       INNER JOIN libraryItems li ON li.mediaId = mp.mediaItemId AND li.mediaType = 'book'
-       WHERE mp.userId = :userId AND mp.mediaItemType = 'book' AND mp.isFinished = 1 AND li.libraryId = :libraryId
-       AND NOT EXISTS (
-         SELECT 1 FROM reviews r WHERE r.userId = :userId AND r.entityType = 'book' AND r.entityId = mp.mediaItemId
-         AND (r.publicRating IS NOT NULL OR r.privateRating IS NOT NULL)
-       )
-       ORDER BY mp.finishedAt DESC`,
-      {
-        replacements: { userId, libraryId },
-        type: this.sequelize.QueryTypes.SELECT
-      }
-    )
-    return /** @type {{id:string}[]} */ (rows).map((row) => row.id)
-  }
-
-  /**
-   * "Finished, not yet rated" shelf for the library home page
-   *
-   * @param {import('./Library')} library
-   * @param {import('./User')} user
-   * @param {number} limit
-   * @returns {Promise<{libraryItems:object[], count:number}>}
-   */
-  static async getFinishedUnratedShelf(library, user, limit) {
-    if (!global.ServerSettings.reviewsEnabled || !library.isBook) return { libraryItems: [], count: 0 }
-
-    const libraryItemIds = await this.getFinishedUnratedLibraryItemIds(user.id, library.id)
-    if (!libraryItemIds.length) return { libraryItems: [], count: 0 }
-
-    // Load extra in case some are not accessible to the user (tags, explicit)
-    /** @type {typeof import('./LibraryItem')} */
-    const libraryItemModel = this.sequelize.models.libraryItem
-    const libraryItems = await libraryItemModel.findAllExpandedWhere({ id: libraryItemIds.slice(0, limit * 2) })
-    const accessible = libraryItems.filter((li) => user.checkCanAccessLibraryItem(li))
-    accessible.sort((a, b) => libraryItemIds.indexOf(a.id) - libraryItemIds.indexOf(b.id))
-
-    return {
-      libraryItems: accessible.slice(0, limit).map((li) => li.toOldJSONMinified()),
-      count: libraryItemIds.length
-    }
-  }
-
-  /**
    * Review as seen by its owner (public and private parts)
    */
   toJSONForOwner() {

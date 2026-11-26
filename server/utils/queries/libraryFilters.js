@@ -197,6 +197,34 @@ module.exports = {
   },
 
   /**
+   * Get library items for the "Finished, Not Rated" shelf, most recently finished first
+   *
+   * @param {import('../../models/Library')} library
+   * @param {import('../../models/User')} user
+   * @param {string[]} include
+   * @param {number} limit
+   * @returns {Promise<{ libraryItems:oldLibraryItem[], count:number }>}
+   */
+  async getMediaFinishedUnrated(library, user, include, limit) {
+    if (!global.ServerSettings.reviewsEnabled) return { libraryItems: [], count: 0 }
+
+    const { libraryItems, count } = await libraryItemsBookFilters.getFilteredLibraryItems(library.id, user, 'progress', 'finished-unrated', 'progress.finishedAt', true, false, include, limit, 0)
+    return {
+      libraryItems: libraryItems.map((li) => {
+        const oldLibraryItem = li.toOldJSONMinified()
+        if (li.rssFeed) {
+          oldLibraryItem.rssFeed = li.rssFeed.toOldJSONMinified()
+        }
+        if (li.mediaItemShare) {
+          oldLibraryItem.mediaItemShare = li.mediaItemShare
+        }
+        return oldLibraryItem
+      }),
+      count
+    }
+  },
+
+  /**
    * Get series for recent series shelf
    * @param {import('../../models/Library')} library
    * @param {import('../../models/User')} user

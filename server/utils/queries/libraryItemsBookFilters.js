@@ -129,6 +129,14 @@ module.exports = {
         ]
       } else if (value === 'finished') {
         mediaWhere['$mediaProgresses.isFinished$'] = true
+      } else if (value === 'finished-unrated') {
+        // Finished books the user has not given a public or private rating
+        mediaWhere = [
+          {
+            '$mediaProgresses.isFinished$': true
+          },
+          Sequelize.literal(`NOT EXISTS (SELECT 1 FROM reviews r WHERE r.userId = mediaProgresses.userId AND r.entityType = 'book' AND r.entityId = book.id AND (r.publicRating IS NOT NULL OR r.privateRating IS NOT NULL))`)
+        ]
       } else if (value === 'in-progress') {
         mediaWhere[Sequelize.Op.and] = [
           {

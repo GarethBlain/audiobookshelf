@@ -5,6 +5,7 @@ const sinon = require('sinon')
 const Database = require('../../../server/Database')
 const ApiRouter = require('../../../server/routers/ApiRouter')
 const ReviewController = require('../../../server/controllers/ReviewController')
+const libraryFilters = require('../../../server/utils/queries/libraryFilters')
 const ApiCacheManager = require('../../../server/managers/ApiCacheManager')
 const Auth = require('../../../server/Auth')
 const Logger = require('../../../server/Logger')
@@ -24,7 +25,7 @@ describe('ReviewController', () => {
   const permissions = { accessAllLibraries: true, accessAllTags: true, accessExplicitContent: true, update: true, delete: true }
 
   async function createBook(title, { asin = null, authorName = 'Test Author', seriesName = null } = {}) {
-    const newBook = await Database.bookModel.create({ title, asin, audioFiles: [], tags: [], narrators: [], genres: [], chapters: [] })
+    const newBook = await Database.bookModel.create({ title, asin, explicit: false, audioFiles: [], tags: [], narrators: [], genres: [], chapters: [] })
     const newLibraryItem = await Database.libraryItemModel.create({ libraryFiles: [], mediaId: newBook.id, mediaType: 'book', libraryId: library.id, libraryFolderId: libraryFolder.id })
     let newAuthor = await Database.authorModel.findOne({ where: { name: authorName, libraryId: library.id } })
     if (!newAuthor) newAuthor = await Database.authorModel.create({ name: authorName, libraryId: library.id })
@@ -292,10 +293,7 @@ describe('ReviewController', () => {
       await Database.mediaProgressModel.create({ userId: user.id, mediaItemId: book3.id, mediaItemType: 'book', isFinished: true, finishedAt: new Date('2026-03-01') })
       await call(ReviewController.updateForEntity, user, 'PUT', 'book', book3.id, { privateRating: 3 })
 
-      const ids = await Database.reviewModel.getFinishedUnratedLibraryItemIds(user.id, library.id)
-      expect(ids).to.deep.equal([libraryItem2.id, libraryItem.id])
-
-      const shelf = await Database.reviewModel.getFinishedUnratedShelf(library, user, 10)
+      const shelf = await libraryFilters.getMediaFinishedUnrated(library, user, [], 10)
       expect(shelf.count).to.equal(2)
       expect(shelf.libraryItems.map((li) => li.id)).to.deep.equal([libraryItem2.id, libraryItem.id])
     })
@@ -304,15 +302,29 @@ describe('ReviewController', () => {
       await Database.mediaProgressModel.create({ userId: user.id, mediaItemId: book.id, mediaItemType: 'book', isFinished: true, finishedAt: new Date() })
       await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { privateNotes: 'Notes but no stars yet' })
 
-      const ids = await Database.reviewModel.getFinishedUnratedLibraryItemIds(user.id, library.id)
-      expect(ids).to.deep.equal([libraryItem.id])
+      const shelf = await libraryFilters.getMediaFinishedUnrated(library, user, [], 10)
+      expect(shelf.libraryItems.map((li) => li.id)).to.deep.equal([libraryItem.id])
+    })
+
+    it('should not list or count books rated by another user or not accessible to the user', async () => {
+      const { book: explicitBook } = await createBook('Explicit Book')
+      await explicitBook.update({ explicit: true })
+      const restricted = await Database.userModel.create({ username: 'restricted', type: 'user', isActive: true, permissions: { ...permissions, accessExplicitContent: false } })
+      await Database.mediaProgressModel.create({ userId: restricted.id, mediaItemId: book.id, mediaItemType: 'book', isFinished: true, finishedAt: new Date('2026-01-01') })
+      await Database.mediaProgressModel.create({ userId: restricted.id, mediaItemId: explicitBook.id, mediaItemType: 'book', isFinished: true, finishedAt: new Date('2026-02-01') })
+      // Another user's rating does not count as this user's
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicRating: 4 })
+
+      const shelf = await libraryFilters.getMediaFinishedUnrated(library, restricted, [], 10)
+      expect(shelf.count).to.equal(1)
+      expect(shelf.libraryItems.map((li) => li.id)).to.deep.equal([libraryItem.id])
     })
 
     it('should be empty when reviews are disabled', async () => {
       await Database.mediaProgressModel.create({ userId: user.id, mediaItemId: book.id, mediaItemType: 'book', isFinished: true, finishedAt: new Date() })
       global.ServerSettings.reviewsEnabled = false
 
-      const shelf = await Database.reviewModel.getFinishedUnratedShelf(library, user, 10)
+      const shelf = await libraryFilters.getMediaFinishedUnrated(library, user, [], 10)
       expect(shelf.libraryItems).to.have.length(0)
     })
   })

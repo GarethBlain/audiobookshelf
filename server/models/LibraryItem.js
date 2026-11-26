@@ -381,12 +381,13 @@ class LibraryItem extends Model {
     Logger.debug(`Loaded ${itemsInProgressPayload.items.length} of ${itemsInProgressPayload.count} items for "Continue Listening/Reading" in ${((Date.now() - fullStart) / 1000).toFixed(2)}s`)
 
     if (library.isBook) {
-      const [continueSeriesResult, mostRecentResult, seriesMostRecentResult, discoverResult, mediaFinishedResult, newestAuthorsResult] = await Promise.all([
+      const [continueSeriesResult, mostRecentResult, seriesMostRecentResult, discoverResult, mediaFinishedResult, finishedUnratedResult, newestAuthorsResult] = await Promise.all([
         timed(() => libraryFilters.getLibraryItemsContinueSeries(library, user, include, limit)),
         timed(() => libraryFilters.getLibraryItemsMostRecentlyAdded(library, user, include, limit)),
         timed(() => libraryFilters.getSeriesMostRecentlyAdded(library, user, include, 5)),
         timed(() => libraryFilters.getLibraryItemsToDiscover(library, user, include, limit)),
         timed(() => libraryFilters.getMediaFinished(library, user, include, limit)),
+        timed(() => libraryFilters.getMediaFinishedUnrated(library, user, include, limit)),
         timed(() => libraryFilters.getNewestAuthors(library, user, limit))
       ])
 
@@ -477,8 +478,8 @@ class LibraryItem extends Model {
       }
       Logger.debug(`Loaded ${mediaFinishedPayload.items.length} of ${mediaFinishedPayload.count} items for "Listen/Read Again" in ${mediaFinishedResult.elapsedSeconds}s`)
 
+      const finishedUnratedPayload = finishedUnratedResult.payload
       // "Finished, Not Rated" shelf
-      const finishedUnratedPayload = await this.sequelize.models.review.getFinishedUnratedShelf(library, user, limit)
       if (finishedUnratedPayload.libraryItems.length) {
         shelves.push({
           id: 'finished-unrated',
@@ -489,6 +490,7 @@ class LibraryItem extends Model {
           total: finishedUnratedPayload.count
         })
       }
+      Logger.debug(`Loaded ${finishedUnratedPayload.libraryItems.length} of ${finishedUnratedPayload.count} items for "Finished, Not Rated" in ${finishedUnratedResult.elapsedSeconds}s`)
 
       const newestAuthorsPayload = newestAuthorsResult.payload
       // "Newest Authors" shelf
