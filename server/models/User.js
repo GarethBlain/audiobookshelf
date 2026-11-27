@@ -605,6 +605,7 @@ class User extends Model {
       type: this.type,
       mediaProgress: this.mediaProgresses?.map((mp) => mp.getOldMediaProgress()) || [],
       seriesHideFromContinueListening: [...seriesHideFromContinueListening],
+      reviewPromptOnFinish: this.extraData?.reviewPromptOnFinish !== false,
       bookmarks: this.bookmarks?.map((b) => ({ ...b })) || [],
       isActive: this.isActive,
       isLocked: this.isLocked,

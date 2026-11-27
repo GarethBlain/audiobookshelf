@@ -1,6 +1,7 @@
 const { Request, Response, NextFunction } = require('express')
 const Logger = require('../Logger')
 const Database = require('../Database')
+const SocketAuthority = require('../SocketAuthority')
 const libraryItemsBookFilters = require('../utils/queries/libraryItemsBookFilters')
 
 /**
@@ -161,20 +162,8 @@ class ReviewController {
   }
 
   /**
-   * GET: /api/reviews/settings
-   * Settings for the current user
-   *
-   * @param {RequestWithUser} req
-   * @param {Response} res
-   */
-  async getSettings(req, res) {
-    res.json({
-      promptOnFinish: req.user.extraData?.reviewPromptOnFinish !== false
-    })
-  }
-
-  /**
    * PATCH: /api/reviews/settings
+   * Settings for the current user
    *
    * @param {RequestWithUser} req
    * @param {Response} res
@@ -185,6 +174,9 @@ class ReviewController {
       return res.status(400).send('Invalid promptOnFinish')
     }
     await req.user.update({ extraData: { ...req.user.extraData, reviewPromptOnFinish: promptOnFinish } })
+
+    SocketAuthority.clientEmitter(req.user.id, 'user_updated', req.user.toOldJSONForBrowser())
+
     res.json({ promptOnFinish })
   }
 

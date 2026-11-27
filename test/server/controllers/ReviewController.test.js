@@ -10,6 +10,7 @@ const ApiCacheManager = require('../../../server/managers/ApiCacheManager')
 const CacheManager = require('../../../server/managers/CacheManager')
 const Auth = require('../../../server/Auth')
 const Logger = require('../../../server/Logger')
+const SocketAuthority = require('../../../server/SocketAuthority')
 
 describe('ReviewController', () => {
   /** @type {ApiRouter} */
@@ -247,18 +248,16 @@ describe('ReviewController', () => {
 
   describe('settings', () => {
     it('should default to prompting on finish and save the user choice', async () => {
-      let res = fakeRes()
-      await ReviewController.getSettings.bind(apiRouter)({ user }, res)
-      expect(res.json.firstCall.args[0]).to.deep.equal({ promptOnFinish: true })
+      expect(user.toOldJSONForBrowser().reviewPromptOnFinish).to.be.true
 
-      res = fakeRes()
+      const clientEmitter = sinon.stub(SocketAuthority, 'clientEmitter')
+      const res = fakeRes()
       await ReviewController.updateSettings.bind(apiRouter)({ user, body: { promptOnFinish: false } }, res)
       expect(res.json.firstCall.args[0]).to.deep.equal({ promptOnFinish: false })
+      expect(clientEmitter.calledWith(user.id, 'user_updated', sinon.match({ reviewPromptOnFinish: false }))).to.be.true
 
       const reloaded = await Database.userModel.findByPk(user.id)
-      res = fakeRes()
-      await ReviewController.getSettings.bind(apiRouter)({ user: reloaded }, res)
-      expect(res.json.firstCall.args[0]).to.deep.equal({ promptOnFinish: false })
+      expect(reloaded.toOldJSONForBrowser().reviewPromptOnFinish).to.be.false
     })
 
     it('should reject a non-boolean setting', async () => {

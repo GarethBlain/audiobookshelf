@@ -345,7 +345,6 @@ class ApiRouter {
     //
     // Review Routes
     //
-    this.router.get('/reviews/settings', ReviewController.enabledMiddleware.bind(this), ReviewController.getSettings.bind(this))
     this.router.patch('/reviews/settings', ReviewController.enabledMiddleware.bind(this), ReviewController.updateSettings.bind(this))
     this.router.get('/reviews/:entityType/:entityId', ReviewController.entityMiddleware.bind(this), ReviewController.getForEntity.bind(this))
     this.router.put('/reviews/:entityType/:entityId', ReviewController.entityMiddleware.bind(this), ReviewController.updateForEntity.bind(this))
