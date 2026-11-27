@@ -176,9 +176,7 @@ class ReviewController {
     if (typeof promptOnFinish !== 'boolean') {
       return res.status(400).send('Invalid promptOnFinish')
     }
-    req.user.extraData = { ...(req.user.extraData || {}), reviewPromptOnFinish: promptOnFinish }
-    req.user.changed('extraData', true)
-    await req.user.save()
+    await req.user.update({ extraData: { ...req.user.extraData, reviewPromptOnFinish: promptOnFinish } })
     res.json({ promptOnFinish })
   }
 
