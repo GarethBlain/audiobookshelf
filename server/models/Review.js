@@ -7,18 +7,11 @@ const { DataTypes, Model, Op } = require('sequelize')
  * - public: rating + review text, visible to other users who can access the entity
  * - private: rating + notes, only ever visible to the review's owner
  *
- * Reviews keep a snapshot of what they rate (title, author name, ISBN, ASIN) and
- * deliberately have no foreign key to the entity. Removing a book, author or series
- * from a library therefore keeps the review, and it is relinked automatically if a
- * matching entity is added again (see relinkOrphans).
+ * entityId is a book, author or series id, so there is no foreign key to the entity.
+ * Reviews are removed with their entity the same way media progress is: explicitly
+ * when a library item is deleted, and by removeOrphaned for authors and series.
  *
  * @typedef {'book'|'author'|'series'} ReviewEntityType
- *
- * @typedef ReviewSnapshot
- * @property {string} title Book title, author name or series name
- * @property {string|null} authorName Book author names (books only)
- * @property {string|null} isbn
- * @property {string|null} asin
  */
 
 const ENTITY_TYPES = ['book', 'author', 'series']
@@ -36,14 +29,6 @@ class Review extends Model {
     this.entityType
     /** @type {UUIDV4} */
     this.entityId
-    /** @type {string} */
-    this.title
-    /** @type {string} */
-    this.authorName
-    /** @type {string} */
-    this.isbn
-    /** @type {string} */
-    this.asin
     /** @type {number} */
     this.publicRating
     /** @type {string} */
@@ -72,102 +57,38 @@ class Review extends Model {
   }
 
   /**
-   * Snapshot of the entity being reviewed, so the review still makes sense after the entity is removed
+   * Remove reviews of books, authors and series that no longer exist
    *
-   * @param {ReviewEntityType} entityType
-   * @param {import('./Book')|import('./Author')|import('./Series')} entity Books must have authors loaded
-   * @returns {ReviewSnapshot}
+   * @returns {Promise<number>} number of reviews removed
    */
-  static getSnapshot(entityType, entity) {
-    if (entityType === 'book') {
-      const book = /** @type {import('./Book')} */ (entity)
-      return {
-        title: book.title,
-        authorName: book.authors?.length ? book.authorName : null,
-        isbn: book.isbn || null,
-        asin: book.asin || null
-      }
+  static async removeOrphaned() {
+    let numRemoved = 0
+    for (const entityType of ENTITY_TYPES) {
+      const tableName = this.sequelize.models[entityType].getTableName()
+      numRemoved += await this.destroy({
+        where: {
+          entityType,
+          entityId: { [Op.notIn]: this.sequelize.literal(`(SELECT id FROM ${tableName})`) }
+        }
+      })
     }
-    if (entityType === 'author') {
-      const author = /** @type {import('./Author')} */ (entity)
-      return { title: author.name, authorName: null, isbn: null, asin: author.asin || null }
-    }
-    const series = /** @type {import('./Series')} */ (entity)
-    return { title: series.name, authorName: null, isbn: null, asin: null }
-  }
-
-  /**
-   * Relink reviews whose entity was removed to a matching entity that now exists.
-   * Books match on ASIN, ISBN or title + author, authors on ASIN or name, series on name.
-   * A review is only relinked if its user has no review of the new entity already.
-   *
-   * @param {ReviewEntityType} entityType
-   * @param {string} entityId
-   * @param {ReviewSnapshot} snapshot Snapshot of the existing entity
-   * @returns {Promise<number>} number of reviews relinked
-   */
-  static async relinkOrphans(entityType, entityId, snapshot) {
-    const matchers = [{ title: snapshot.title }]
-    if (snapshot.asin) matchers.push({ asin: snapshot.asin })
-    if (snapshot.isbn) matchers.push({ isbn: snapshot.isbn })
-
-    const candidates = await this.findAll({
-      where: {
-        entityType,
-        entityId: { [Op.ne]: entityId },
-        [Op.or]: matchers
-      }
-    })
-    if (!candidates.length) return 0
-
-    const normalize = (str) => (str || '').trim().toLowerCase()
-    const matching = candidates.filter((review) => {
-      if (snapshot.asin && review.asin === snapshot.asin) return true
-      if (snapshot.isbn && review.isbn === snapshot.isbn) return true
-      if (normalize(review.title) !== normalize(snapshot.title)) return false
-      // Books with the same title only match if the authors match too
-      return entityType !== 'book' || normalize(review.authorName) === normalize(snapshot.authorName)
-    })
-    if (!matching.length) return 0
-
-    // Only relink reviews whose entity no longer exists
-    const entityModel = this.sequelize.models[entityType]
-    const existing = await entityModel.findAll({
-      where: { id: matching.map((r) => r.entityId) },
-      attributes: ['id']
-    })
-    const existingIds = new Set(existing.map((e) => e.id))
-
-    const alreadyReviewed = await this.findAll({
-      where: { entityType, entityId },
-      attributes: ['userId']
-    })
-    const usersWithReview = new Set(alreadyReviewed.map((r) => r.userId))
-
-    let relinked = 0
-    for (const review of matching) {
-      if (existingIds.has(review.entityId) || usersWithReview.has(review.userId)) continue
-      await review.update({ entityId })
-      usersWithReview.add(review.userId)
-      relinked++
-    }
-    return relinked
+    return numRemoved
   }
 
   /**
    * Average of public ratings and number of public ratings per entity
    *
-   * @param {ReviewEntityType} entityType
+   * @param {ReviewEntityType[]} entityTypes
    * @param {string[]} entityIds
-   * @returns {Promise<Map<string, {averageRating:number, ratingCount:number}>>}
+   * @returns {Promise<Map<string, {averageRating:number, ratingCount:number}>>} keyed by entity id
    */
-  static async getPublicRatingStats(entityType, entityIds) {
+  static async getPublicRatingStats(entityTypes, entityIds) {
     const stats = new Map()
     if (!entityIds.length) return stats
 
     const rows = await this.findAll({
       where: {
-        entityType,
+        entityType: entityTypes,
         entityId: entityIds,
         publicRating: { [Op.ne]: null }
       },
@@ -192,8 +113,6 @@ class Review extends Model {
       id: this.id,
       entityType: this.entityType,
       entityId: this.entityId,
-      title: this.title,
-      authorName: this.authorName,
       publicRating: this.publicRating,
       publicReview: this.publicReview,
       privateRating: this.privateRating,
@@ -238,10 +157,6 @@ class Review extends Model {
           type: DataTypes.UUID,
           allowNull: false
         },
-        title: DataTypes.STRING,
-        authorName: DataTypes.STRING,
-        isbn: DataTypes.STRING,
-        asin: DataTypes.STRING,
         publicRating: DataTypes.INTEGER,
         publicReview: DataTypes.TEXT,
         privateRating: DataTypes.INTEGER,

@@ -7,6 +7,7 @@ const ApiRouter = require('../../../server/routers/ApiRouter')
 const ReviewController = require('../../../server/controllers/ReviewController')
 const libraryFilters = require('../../../server/utils/queries/libraryFilters')
 const ApiCacheManager = require('../../../server/managers/ApiCacheManager')
+const CacheManager = require('../../../server/managers/CacheManager')
 const Auth = require('../../../server/Auth')
 const Logger = require('../../../server/Logger')
 
@@ -88,7 +89,7 @@ describe('ReviewController', () => {
   })
 
   describe('updateForEntity', () => {
-    it('should create a review with a snapshot of the book', async () => {
+    it('should create a review with public and private parts', async () => {
       const res = await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4, publicReview: ' Great story ', privateRating: 2, privateNotes: 'Author waffles' })
 
       expect(res.json.calledOnce).to.be.true
@@ -97,11 +98,6 @@ describe('ReviewController', () => {
       expect(review.publicReview).to.equal('Great story')
       expect(review.privateRating).to.equal(2)
       expect(review.privateNotes).to.equal('Author waffles')
-
-      const stored = await Database.reviewModel.findByPk(review.id)
-      expect(stored.title).to.equal('Test Book')
-      expect(stored.authorName).to.equal('Test Author')
-      expect(stored.asin).to.equal('B000TEST01')
     })
 
     it('should replace an existing review instead of adding a second one', async () => {
@@ -134,9 +130,9 @@ describe('ReviewController', () => {
       await call(ReviewController.updateForEntity, user, 'PUT', 'series', series.id, { publicRating: 3 })
 
       const authorReview = await Database.reviewModel.findOne({ where: { entityType: 'author' } })
-      expect(authorReview.title).to.equal('Test Author')
+      expect(authorReview).to.include({ entityId: author.id, privateRating: 5 })
       const seriesReview = await Database.reviewModel.findOne({ where: { entityType: 'series' } })
-      expect(seriesReview.title).to.equal('Test Series')
+      expect(seriesReview).to.include({ entityId: series.id, publicRating: 3 })
     })
   })
 
@@ -168,51 +164,20 @@ describe('ReviewController', () => {
     it('should include the user ratings of the book author and series', async () => {
       await call(ReviewController.updateForEntity, user, 'PUT', 'author', author.id, { publicRating: 5, privateRating: 2 })
       await call(ReviewController.updateForEntity, user, 'PUT', 'series', series.id, { privateRating: 4 })
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'series', series.id, { publicRating: 2 })
 
       const res = await call(ReviewController.getForEntity, user, 'GET', 'book', book.id)
       const { related } = res.json.firstCall.args[0]
 
       expect(related).to.have.length(2)
-      expect(related.find((r) => r.entityType === 'author')).to.deep.include({ entityId: author.id, name: 'Test Author', myPublicRating: 5, myPrivateRating: 2, averageRating: 5 })
-      expect(related.find((r) => r.entityType === 'series')).to.deep.include({ entityId: series.id, name: 'Test Series', myPublicRating: null, myPrivateRating: 4 })
+      expect(related.find((r) => r.entityType === 'author')).to.deep.include({ entityId: author.id, name: 'Test Author', myPublicRating: 5, myPrivateRating: 2, averageRating: 5, ratingCount: 1 })
+      expect(related.find((r) => r.entityType === 'series')).to.deep.include({ entityId: series.id, name: 'Test Series', myPublicRating: null, myPrivateRating: 4, averageRating: 2, ratingCount: 1 })
     })
 
     it('should include the authors of the books on a series', async () => {
       const res = await call(ReviewController.getForEntity, user, 'GET', 'series', series.id)
       const { related } = res.json.firstCall.args[0]
       expect(related.map((r) => r.entityId)).to.deep.equal([author.id])
-    })
-
-    it('should relink a review when a removed book is added again', async () => {
-      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 5 })
-
-      await libraryItem.destroy()
-      await book.destroy()
-      const { book: readdedBook } = await createBook('Test Book', { asin: 'B000TEST01' })
-
-      const res = await call(ReviewController.getForEntity, user, 'GET', 'book', readdedBook.id)
-      expect(res.json.firstCall.args[0].mine.publicRating).to.equal(5)
-    })
-
-    it('should not relink a review of a book that still exists', async () => {
-      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 5 })
-      // Same title and author, different book
-      const { book: duplicateBook } = await createBook('Test Book')
-
-      const res = await call(ReviewController.getForEntity, user, 'GET', 'book', duplicateBook.id)
-      expect(res.json.firstCall.args[0].mine).to.be.null
-      const review = await Database.reviewModel.findOne()
-      expect(review.entityId).to.equal(book.id)
-    })
-
-    it('should not relink a book with the same title by a different author', async () => {
-      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 5 })
-      await libraryItem.destroy()
-      await book.destroy()
-      const { book: otherBook } = await createBook('Test Book', { authorName: 'Someone Else' })
-
-      const res = await call(ReviewController.getForEntity, user, 'GET', 'book', otherBook.id)
-      expect(res.json.firstCall.args[0].mine).to.be.null
     })
   })
 
@@ -329,11 +294,40 @@ describe('ReviewController', () => {
     })
   })
 
-  describe('user removal', () => {
-    it('should delete the user reviews', async () => {
+  describe('removal', () => {
+    it('should delete the user reviews when the user is deleted', async () => {
       await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4 })
       await user.destroy()
       expect(await Database.reviewModel.count()).to.equal(0)
+    })
+
+    it('should delete the reviews of a book when its library item is deleted', async () => {
+      sinon.stub(CacheManager, 'purgeCoverCache').resolves()
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4 })
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { privateRating: 2 })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'author', author.id, { publicRating: 5 })
+
+      await apiRouter.handleDeleteLibraryItem(libraryItem.id, [book.id], library.id)
+
+      const remaining = await Database.reviewModel.findAll()
+      expect(remaining.map((r) => r.entityType)).to.deep.equal(['author'])
+    })
+
+    it('should remove reviews of books, authors and series that no longer exist', async () => {
+      const { book: keptBook } = await createBook('Kept Book', { authorName: 'Kept Author' })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', keptBook.id, { publicRating: 3 })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4 })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'author', author.id, { publicRating: 5 })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'series', series.id, { publicRating: 2 })
+
+      await libraryItem.destroy()
+      await book.destroy()
+      await author.destroy()
+      await series.destroy()
+
+      expect(await Database.reviewModel.removeOrphaned()).to.equal(3)
+      const remaining = await Database.reviewModel.findAll()
+      expect(remaining.map((r) => r.entityId)).to.deep.equal([keptBook.id])
     })
   })
 })

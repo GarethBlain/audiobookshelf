@@ -40,35 +40,6 @@ function parseText(value) {
   return { valid: true, value: value.trim() || null }
 }
 
-/**
- * The user's ratings and the public average for related authors and series
- *
- * @param {import('../models/User')} user
- * @param {{entityType:import('../models/Review').ReviewEntityType, entity:any}[]} relatedEntities
- */
-async function getRelatedSummaries(user, relatedEntities) {
-  if (!relatedEntities?.length) return []
-
-  const summaries = []
-  for (const { entityType, entity } of relatedEntities) {
-    await Database.reviewModel.relinkOrphans(entityType, entity.id, Database.reviewModel.getSnapshot(entityType, entity))
-    const mine = await Database.reviewModel.findOne({
-      where: { userId: user.id, entityType, entityId: entity.id }
-    })
-    const stats = (await Database.reviewModel.getPublicRatingStats(entityType, [entity.id])).get(entity.id)
-    summaries.push({
-      entityType,
-      entityId: entity.id,
-      name: entity.name,
-      myPublicRating: mine?.publicRating ?? null,
-      myPrivateRating: mine?.privateRating ?? null,
-      averageRating: stats?.averageRating ?? null,
-      ratingCount: stats?.ratingCount ?? 0
-    })
-  }
-  return summaries
-}
-
 class ReviewController {
   constructor() {}
 
@@ -81,18 +52,24 @@ class ReviewController {
    * @param {Response} res
    */
   async getForEntity(req, res) {
-    const { reviewEntityType: entityType, reviewEntity: entity } = req
-
-    await Database.reviewModel.relinkOrphans(entityType, entity.id, Database.reviewModel.getSnapshot(entityType, entity))
+    const { reviewEntityType: entityType, reviewEntity: entity, reviewRelatedEntities: related } = req
+    const relatedTypes = [...new Set(related.map((r) => r.entityType))]
+    const relatedIds = related.map((r) => r.entity.id)
 
     const reviews = await Database.reviewModel.findAll({
       where: { entityType, entityId: entity.id },
       include: { model: Database.userModel, attributes: ['id', 'username'] },
       order: [['updatedAt', 'DESC']]
     })
+    const myRelatedReviews = related.length
+      ? await Database.reviewModel.findAll({
+          where: { userId: req.user.id, entityType: relatedTypes, entityId: relatedIds }
+        })
+      : []
+    const stats = await Database.reviewModel.getPublicRatingStats([entityType, ...relatedTypes], [entity.id, ...relatedIds])
+
     const mine = reviews.find((review) => review.userId === req.user.id)
     const publicReviews = reviews.filter((review) => review.userId !== req.user.id && (review.publicRating || review.publicReview))
-    const stats = await Database.reviewModel.getPublicRatingStats(entityType, [entity.id])
 
     res.json({
       entityType,
@@ -101,7 +78,18 @@ class ReviewController {
       reviews: publicReviews.map((review) => review.toJSONForPublic()),
       averageRating: stats.get(entity.id)?.averageRating ?? null,
       ratingCount: stats.get(entity.id)?.ratingCount ?? 0,
-      related: await getRelatedSummaries(req.user, req.reviewRelatedEntities)
+      related: related.map((r) => {
+        const myReview = myRelatedReviews.find((review) => review.entityId === r.entity.id)
+        return {
+          entityType: r.entityType,
+          entityId: r.entity.id,
+          name: r.entity.name,
+          myPublicRating: myReview?.publicRating ?? null,
+          myPrivateRating: myReview?.privateRating ?? null,
+          averageRating: stats.get(r.entity.id)?.averageRating ?? null,
+          ratingCount: stats.get(r.entity.id)?.ratingCount ?? 0
+        }
+      })
     })
   }
 
@@ -142,12 +130,11 @@ class ReviewController {
       return res.json({ review: null })
     }
 
-    const snapshot = Database.reviewModel.getSnapshot(entityType, entity)
     let review
     if (existing) {
-      review = await existing.update({ ...values, ...snapshot })
+      review = await existing.update(values)
     } else {
-      review = await Database.reviewModel.create({ ...values, ...snapshot, entityType, entityId: entity.id, userId: req.user.id })
+      review = await Database.reviewModel.create({ ...values, entityType, entityId: entity.id, userId: req.user.id })
     }
     res.json({ review: review.toJSONForOwner() })
   }

@@ -391,6 +391,14 @@ class ApiRouter {
       Logger.info(`[ApiRouter] Removed ${numProgressRemoved} media progress entries for library item "${libraryItemId}"`)
     }
 
+    // remove reviews of the book
+    await Database.reviewModel.destroy({
+      where: {
+        entityType: 'book',
+        entityId: mediaItemIds
+      }
+    })
+
     // remove item from playlists
     await Database.playlistModel.removeMediaItemsFromPlaylists(mediaItemIds)
 
