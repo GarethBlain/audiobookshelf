@@ -109,6 +109,13 @@ describe('ReviewController', () => {
       expect(reviews[0].publicRating).to.equal(5)
     })
 
+    it('should keep one review when it is saved twice at the same moment', async () => {
+      const results = await Promise.all([call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4 }), call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4 })])
+
+      expect(results.every((res) => res.json.firstCall.args[0].review.publicRating === 4)).to.be.true
+      expect(await Database.reviewModel.count()).to.equal(1)
+    })
+
     it('should remove the review when every field is cleared', async () => {
       await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4 })
       const res = await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: null, publicReview: '  ' })

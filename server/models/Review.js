@@ -128,7 +128,6 @@ class Review extends Model {
   toJSONForPublic() {
     return {
       id: this.id,
-      userId: this.userId,
       username: this.user?.username || null,
       rating: this.publicRating,
       review: this.publicReview,

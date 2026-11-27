@@ -113,9 +113,8 @@ class ReviewController {
       return res.status(400).send('Invalid review')
     }
 
-    const existing = await Database.reviewModel.findOne({
-      where: { userId: req.user.id, entityType, entityId: entity.id }
-    })
+    const where = { userId: req.user.id, entityType, entityId: entity.id }
+    const existing = await Database.reviewModel.findOne({ where })
 
     const values = {
       publicRating: publicRating.value,
@@ -134,7 +133,15 @@ class ReviewController {
     if (existing) {
       review = await existing.update(values)
     } else {
-      review = await Database.reviewModel.create({ ...values, entityType, entityId: entity.id, userId: req.user.id })
+      try {
+        review = await Database.reviewModel.create({ ...values, ...where })
+      } catch (error) {
+        // The user saved this review from elsewhere at the same moment, so update that one
+        if (error.name !== 'SequelizeUniqueConstraintError') throw error
+        const createdElsewhere = await Database.reviewModel.findOne({ where })
+        if (!createdElsewhere) throw error
+        review = await createdElsewhere.update(values)
+      }
     }
     res.json({ review: review.toJSONForOwner() })
   }
