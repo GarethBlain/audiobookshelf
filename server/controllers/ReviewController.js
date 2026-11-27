@@ -74,6 +74,7 @@ class ReviewController {
     res.json({
       entityType,
       entityId: entity.id,
+      name: entityType === 'book' ? entity.title : entity.name,
       mine: mine?.toJSONForOwner() || null,
       reviews: publicReviews.map((review) => review.toJSONForPublic()),
       averageRating: stats.get(entity.id)?.averageRating ?? null,

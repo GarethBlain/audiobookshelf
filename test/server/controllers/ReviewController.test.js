@@ -168,6 +168,19 @@ describe('ReviewController', () => {
       expect(payload.ratingCount).to.equal(0)
     })
 
+    it('should return the name of the book, author or series', async () => {
+      const names = []
+      for (const [entityType, entity] of [
+        ['book', book],
+        ['author', author],
+        ['series', series]
+      ]) {
+        const res = await call(ReviewController.getForEntity, user, 'GET', entityType, entity.id)
+        names.push(res.json.firstCall.args[0].name)
+      }
+      expect(names).to.deep.equal(['Test Book', 'Test Author', 'Test Series'])
+    })
+
     it('should include the user ratings of the book author and series', async () => {
       await call(ReviewController.updateForEntity, user, 'PUT', 'author', author.id, { publicRating: 5, privateRating: 2 })
       await call(ReviewController.updateForEntity, user, 'PUT', 'series', series.id, { privateRating: 4 })
