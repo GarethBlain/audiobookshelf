@@ -23,6 +23,7 @@ const RssFeedManager = require('../managers/RssFeedManager')
 const libraryFilters = require('../utils/queries/libraryFilters')
 const libraryItemsPodcastFilters = require('../utils/queries/libraryItemsPodcastFilters')
 const authorFilters = require('../utils/queries/authorFilters')
+const reviewFilters = require('../utils/queries/reviewFilters')
 const zipHelpers = require('../utils/zipHelpers')
 
 /**
@@ -1048,12 +1049,18 @@ class LibraryController {
       order = [['createdAt', direction]]
     } else if (payload.sortBy === 'updatedAt') {
       order = [['updatedAt', direction]]
+    } else if (reviewFilters.isRatingKey(payload.sortBy)) {
+      // Sort by a rating, secondary sort by name
+      order = [reviewFilters.getOrder(payload.sortBy, payload.sortDesc, 'author'), [Sequelize.literal('name COLLATE NOCASE'), direction]]
     } else if (payload.sortBy === 'numBooks') {
       offset = undefined
       limit = undefined
     }
 
     const { bookWhere, replacements } = libraryItemsBookFilters.getUserPermissionBookWhereQuery(req.user)
+    if (reviewFilters.isRatingKey(payload.sortBy)) {
+      replacements.userId = req.user.id
+    }
     const { rows: authors, count } = await Database.authorModel.findAndCountAll({
       where: {
         libraryId: req.library.id

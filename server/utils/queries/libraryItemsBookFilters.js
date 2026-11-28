@@ -2,6 +2,7 @@ const Sequelize = require('sequelize')
 const Database = require('../../Database')
 const Logger = require('../../Logger')
 const authorFilters = require('./authorFilters')
+const reviewFilters = require('./reviewFilters')
 
 const ShareManager = require('../../managers/ShareManager')
 const { profile } = require('../profiler')
@@ -250,6 +251,8 @@ module.exports = {
       mediaWhere = Sequelize.where(Sequelize.literal('CAST(publishedYear AS INTEGER)'), {
         [Sequelize.Op.between]: [startYear, endYear]
       })
+    } else if (reviewFilters.isRatingKey(group)) {
+      mediaWhere = reviewFilters.getWhere(group, value, 'book')
     }
 
     return { mediaWhere, replacements }
@@ -305,6 +308,9 @@ module.exports = {
       return [[Sequelize.literal(`mediaProgresses.createdAt ${dir} NULLS LAST`)]]
     } else if (sortBy === 'progress.finishedAt') {
       return [[Sequelize.literal(`mediaProgresses.finishedAt ${dir} NULLS LAST`)]]
+    } else if (reviewFilters.isRatingKey(sortBy)) {
+      // Sort by a rating, secondary sort by title
+      return [reviewFilters.getOrder(sortBy, sortDesc, 'book'), getTitleOrder()]
     } else if (sortBy === 'random') {
       return [Database.sequelize.random()]
     }
@@ -410,6 +416,10 @@ module.exports = {
   async getFilteredLibraryItems(libraryId, user, filterGroup, filterValue, sortBy, sortDesc, collapseseries, include, limit, offset, isHomePage = false) {
     // TODO: Handle collapse sub-series
     if (filterGroup === 'series' && collapseseries) {
+      collapseseries = false
+    }
+    // A rating filter is about each book, so every matching book is listed
+    if (reviewFilters.isRatingKey(filterGroup) && collapseseries) {
       collapseseries = false
     }
     if (filterGroup !== 'series' && sortBy === 'sequence') {
@@ -559,6 +569,9 @@ module.exports = {
 
     let { mediaWhere, replacements } = this.getMediaGroupQuery(filterGroup, filterValue)
     let bookWhere = Array.isArray(mediaWhere) ? mediaWhere : [mediaWhere]
+    if (reviewFilters.isRatingKey(filterGroup) || reviewFilters.isRatingKey(sortBy)) {
+      replacements.userId = user.id
+    }
 
     // User permissions
     const userPermissionBookWhere = this.getUserPermissionBookWhereQuery(user)

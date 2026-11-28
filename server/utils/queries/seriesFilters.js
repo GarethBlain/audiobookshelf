@@ -2,6 +2,7 @@ const Sequelize = require('sequelize')
 const Logger = require('../../Logger')
 const Database = require('../../Database')
 const libraryItemsBookFilters = require('./libraryItemsBookFilters')
+const reviewFilters = require('./reviewFilters')
 
 module.exports = {
   decode(text) {
@@ -30,7 +31,7 @@ module.exports = {
     let filterValue = null
     let filterGroup = null
     if (filterBy) {
-      const searchGroups = ['genres', 'tags', 'authors', 'progress', 'narrators', 'publishers', 'languages']
+      const searchGroups = ['genres', 'tags', 'authors', 'progress', 'narrators', 'publishers', 'languages', ...reviewFilters.ratingKeys]
       const group = searchGroups.find((_group) => filterBy.startsWith(_group + '.'))
       filterGroup = group || filterBy
       filterValue = group ? this.decode(filterBy.replace(`${group}.`, '')) : null
@@ -92,6 +93,10 @@ module.exports = {
         attrQuery = 'SELECT count(*) FROM books b, bookSeries bs LEFT OUTER JOIN mediaProgresses mp ON mp.mediaItemId = b.id AND mp.userId = :userId WHERE bs.seriesId = series.id AND bs.bookId = b.id AND (mp.currentTime > 0 OR mp.ebookProgress > 0) AND mp.isFinished = 0'
         userPermissionBookWhere.replacements.userId = user.id
       }
+    } else if (reviewFilters.isRatingKey(filterGroup)) {
+      // The rating of the series itself, not of its books
+      seriesWhere.push(reviewFilters.getWhere(filterGroup, filterValue, 'series'))
+      userPermissionBookWhere.replacements.userId = user.id
     }
 
     // Handle user permissions to only include series with at least 1 book
@@ -148,6 +153,10 @@ module.exports = {
     } else if (sortBy === 'lastBookUpdated') {
       seriesAttributes.include.push([Sequelize.literal('(SELECT MAX(b.updatedAt) FROM books b, bookSeries bs WHERE bs.seriesId = series.id AND b.id = bs.bookId)'), 'mostRecentBookUpdated'])
       order.push(['mostRecentBookUpdated', dir])
+    } else if (reviewFilters.isRatingKey(sortBy)) {
+      // Sort by a rating, secondary sort by name
+      order.push(reviewFilters.getOrder(sortBy, sortDesc, 'series'), [Sequelize.literal('`series`.`name` COLLATE NOCASE'), dir])
+      userPermissionBookWhere.replacements.userId = user.id
     } else if (sortBy === 'random') {
       order.push(Database.sequelize.random())
     }

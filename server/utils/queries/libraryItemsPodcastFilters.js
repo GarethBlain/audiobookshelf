@@ -3,6 +3,7 @@ const Database = require('../../Database')
 const Logger = require('../../Logger')
 const { profile } = require('../../utils/profiler')
 const stringifySequelizeQuery = require('../stringifySequelizeQuery')
+const reviewFilters = require('./reviewFilters')
 
 const countCache = new Map()
 
@@ -64,6 +65,8 @@ module.exports = {
       mediaWhere['language'] = value
     } else if (group === 'explicit') {
       mediaWhere['explicit'] = true
+    } else if (reviewFilters.isRatingKey(group)) {
+      mediaWhere = reviewFilters.getWhere(group, value, 'podcast')
     }
 
     return {
@@ -99,6 +102,9 @@ module.exports = {
       }
     } else if (sortBy === 'media.numTracks') {
       return [['numEpisodes', dir]]
+    } else if (reviewFilters.isRatingKey(sortBy)) {
+      // Sort by a rating, secondary sort by title
+      return [reviewFilters.getOrder(sortBy, sortDesc, 'podcast'), ...this.getOrder('media.metadata.title', sortDesc)]
     } else if (sortBy === 'random') {
       return [Database.sequelize.random()]
     }
