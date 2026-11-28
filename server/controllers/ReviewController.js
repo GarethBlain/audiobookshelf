@@ -186,7 +186,7 @@ class ReviewController {
 
   /**
    * GET: /api/libraries/:id/ratings
-   * Ratings of the library's books or podcasts and of its authors, for showing next to them in lists.
+   * Ratings of the library's books or podcasts and of its authors and series, for showing next to them in lists.
    * Kept out of the library item requests so those stay as fast as they are without reviews.
    *
    * @param {RequestWithUser & {library:import('../models/Library')}} req
@@ -198,7 +198,9 @@ class ReviewController {
     const itemRatings = await Database.reviewModel.getLibraryRatings(library.mediaType, library.id, user.id)
     const items = await removeInaccessible(user, library.mediaType, itemRatings)
 
-    const authorRatings = library.mediaType === 'book' ? await Database.reviewModel.getLibraryRatings('author', library.id, user.id) : []
+    const isBookLibrary = library.mediaType === 'book'
+    const authorRatings = isBookLibrary ? await Database.reviewModel.getLibraryRatings('author', library.id, user.id) : []
+    const series = isBookLibrary ? await Database.reviewModel.getLibraryRatings('series', library.id, user.id) : []
     const authors = await Database.authorModel.findAll({
       attributes: ['id', 'name'],
       where: { id: authorRatings.map((rating) => rating.id) },
@@ -207,7 +209,8 @@ class ReviewController {
 
     res.json({
       items,
-      authors: authorRatings.map((rating) => ({ ...rating, name: authors.find((author) => author.id === rating.id)?.name }))
+      authors: authorRatings.map((rating) => ({ ...rating, name: authors.find((author) => author.id === rating.id)?.name })),
+      series
     })
   }
 

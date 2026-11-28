@@ -106,18 +106,19 @@ class Review extends Model {
   }
 
   /**
-   * Ratings of every book, podcast or author in a library: the user's own ratings and the average of public ratings.
+   * Ratings of every book, podcast, author or series in a library: the user's own ratings and the average of public ratings.
    * Other users' private ratings are never included.
    *
-   * @param {ReviewEntityType} entityType book, podcast or author
+   * @param {ReviewEntityType} entityType
    * @param {string} libraryId
    * @param {string} userId
    * @returns {Promise<{id:string, myPublicRating:number|null, myPrivateRating:number|null, averageRating:number|null, ratingCount:number}[]>}
    */
   static async getLibraryRatings(entityType, libraryId, userId) {
-    const { author, libraryItem } = this.sequelize.models
-    // Authors belong to a library directly, books and podcasts through their library item
-    const entityIdsInLibrary = entityType === 'author' ? `SELECT id FROM ${author.getTableName()} WHERE libraryId = :libraryId` : `SELECT mediaId FROM ${libraryItem.getTableName()} WHERE libraryId = :libraryId`
+    const { author, series, libraryItem } = this.sequelize.models
+    // Authors and series belong to a library directly, books and podcasts through their library item
+    const libraryModel = { author, series }[entityType]
+    const entityIdsInLibrary = libraryModel ? `SELECT id FROM ${libraryModel.getTableName()} WHERE libraryId = :libraryId` : `SELECT mediaId FROM ${libraryItem.getTableName()} WHERE libraryId = :libraryId`
     const myRating = (column) => this.sequelize.literal(`MAX(CASE WHEN userId = :userId THEN ${column} END)`)
 
     const rows = await this.findAll({

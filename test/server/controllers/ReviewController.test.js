@@ -256,14 +256,16 @@ describe('ReviewController', () => {
       return res.json.firstCall.args[0]
     }
 
-    it('should return the user ratings and the public average of each book and author', async () => {
+    it('should return the user ratings and the public average of each book, author and series', async () => {
       await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4, privateRating: 2 })
       await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicRating: 1, privateRating: 5 })
       await call(ReviewController.updateForEntity, otherUser, 'PUT', 'author', author.id, { publicRating: 3 })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'series', series.id, { privateRating: 5 })
 
       const payload = await getLibraryRatings(user)
       expect(payload.items).to.deep.equal([{ id: book.id, myPublicRating: 4, myPrivateRating: 2, averageRating: 2.5, ratingCount: 2 }])
       expect(payload.authors).to.deep.equal([{ id: author.id, name: 'Test Author', myPublicRating: null, myPrivateRating: null, averageRating: 3, ratingCount: 1 }])
+      expect(payload.series).to.deep.equal([{ id: series.id, myPublicRating: null, myPrivateRating: 5, averageRating: null, ratingCount: 0 }])
     })
 
     it('should include a book the user only rated privately', async () => {
