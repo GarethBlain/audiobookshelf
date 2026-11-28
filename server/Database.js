@@ -779,10 +779,10 @@ class Database {
       await series.destroy()
     }
 
-    // Remove reviews of books, authors and series that no longer exist
+    // Remove reviews of books, podcasts, authors and series that no longer exist
     const reviewsRemoved = await this.reviewModel.removeOrphaned()
     if (reviewsRemoved > 0) {
-      Logger.warn(`Removed ${reviewsRemoved} reviews of books, authors or series that no longer exist`)
+      Logger.warn(`Removed ${reviewsRemoved} reviews of books, podcasts, authors or series that no longer exist`)
     }
 
     // Remove playback sessions that were 3 seconds or less

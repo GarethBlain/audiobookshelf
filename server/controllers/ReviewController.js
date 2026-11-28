@@ -10,7 +10,7 @@ const libraryItemsBookFilters = require('../utils/queries/libraryItemsBookFilter
  *
  * @typedef ReviewEntityObject
  * @property {import('../models/Review').ReviewEntityType} reviewEntityType
- * @property {import('../models/Book')|import('../models/Author')|import('../models/Series')} reviewEntity
+ * @property {import('../models/Book')|import('../models/Podcast')|import('../models/Author')|import('../models/Series')} reviewEntity
  * @property {{entityType:import('../models/Review').ReviewEntityType, entity:any}[]} reviewRelatedEntities Authors and series shown alongside the entity's reviews
  *
  * @typedef {Request & RequestUserObject} RequestWithUser
@@ -75,7 +75,7 @@ class ReviewController {
     res.json({
       entityType,
       entityId: entity.id,
-      name: entityType === 'book' ? entity.title : entity.name,
+      name: entity.title || entity.name,
       mine: mine?.toJSONForOwner() || null,
       reviews: publicReviews.map((review) => review.toJSONForPublic()),
       averageRating: stats.get(entity.id)?.averageRating ?? null,
@@ -162,6 +162,30 @@ class ReviewController {
   }
 
   /**
+   * DELETE: /api/reviews/:id
+   * Admins can remove the public part of any user's review. The private part stays with its owner.
+   *
+   * @param {RequestWithUser} req
+   * @param {Response} res
+   */
+  async removePublic(req, res) {
+    if (!req.user.isAdminOrUp) {
+      Logger.error(`[ReviewController] Non-admin user "${req.user.username}" attempted to remove a public review`)
+      return res.sendStatus(403)
+    }
+
+    const review = await Database.reviewModel.findByPk(req.params.id)
+    if (!review) return res.sendStatus(404)
+
+    if (review.privateRating || review.privateNotes) {
+      await review.update({ publicRating: null, publicReview: null })
+    } else {
+      await review.destroy()
+    }
+    res.sendStatus(200)
+  }
+
+  /**
    * PATCH: /api/reviews/settings
    * Settings for the current user
    *
@@ -214,9 +238,9 @@ class ReviewController {
     let relatedEntities = []
     let entity = null
 
-    if (entityType === 'book') {
+    if (entityType === 'book' || entityType === 'podcast') {
       const libraryItem = await Database.libraryItemModel.findOneExpanded({ mediaId: req.params.entityId })
-      if (!libraryItem || libraryItem.mediaType !== 'book' || !req.user.checkCanAccessLibraryItem(libraryItem)) return res.sendStatus(404)
+      if (!libraryItem || libraryItem.mediaType !== entityType || !req.user.checkCanAccessLibraryItem(libraryItem)) return res.sendStatus(404)
       entity = libraryItem.media
       relatedEntities = [...(entity.authors || []).map((author) => ({ entityType: 'author', entity: author })), ...(entity.series || []).map((series) => ({ entityType: 'series', entity: series }))]
     } else if (entityType === 'author') {

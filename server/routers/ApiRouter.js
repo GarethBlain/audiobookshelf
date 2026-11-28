@@ -346,6 +346,7 @@ class ApiRouter {
     // Review Routes
     //
     this.router.patch('/reviews/settings', ReviewController.enabledMiddleware.bind(this), ReviewController.updateSettings.bind(this))
+    this.router.delete('/reviews/:id', ReviewController.enabledMiddleware.bind(this), ReviewController.removePublic.bind(this))
     this.router.get('/reviews/:entityType/:entityId', ReviewController.entityMiddleware.bind(this), ReviewController.getForEntity.bind(this))
     this.router.put('/reviews/:entityType/:entityId', ReviewController.entityMiddleware.bind(this), ReviewController.updateForEntity.bind(this))
     this.router.delete('/reviews/:entityType/:entityId', ReviewController.entityMiddleware.bind(this), ReviewController.deleteForEntity.bind(this))
@@ -390,13 +391,16 @@ class ApiRouter {
       Logger.info(`[ApiRouter] Removed ${numProgressRemoved} media progress entries for library item "${libraryItemId}"`)
     }
 
-    // remove reviews of the book
-    await Database.reviewModel.destroy({
-      where: {
-        entityType: 'book',
-        entityId: mediaItemIds
-      }
-    })
+    // remove reviews of the book or podcast
+    const libraryItem = await Database.libraryItemModel.findByPk(libraryItemId, { attributes: ['mediaId', 'mediaType'] })
+    if (libraryItem) {
+      await Database.reviewModel.destroy({
+        where: {
+          entityType: libraryItem.mediaType,
+          entityId: libraryItem.mediaId
+        }
+      })
+    }
 
     // remove item from playlists
     await Database.playlistModel.removeMediaItemsFromPlaylists(mediaItemIds)

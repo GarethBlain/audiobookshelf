@@ -1,20 +1,20 @@
 const { DataTypes, Model, Op } = require('sequelize')
 
 /**
- * A user's rating and review of a book, author or series.
+ * A user's rating and review of a book, podcast, author or series.
  *
  * Each review has two optional parts:
  * - public: rating + review text, visible to other users who can access the entity
  * - private: rating + notes, only ever visible to the review's owner
  *
- * entityId is a book, author or series id, so there is no foreign key to the entity.
+ * entityId is a book, podcast, author or series id, so there is no foreign key to the entity.
  * Reviews are removed with their entity the same way media progress is: explicitly
  * when a library item is deleted, and by removeOrphaned for authors and series.
  *
- * @typedef {'book'|'author'|'series'} ReviewEntityType
+ * @typedef {'book'|'podcast'|'author'|'series'} ReviewEntityType
  */
 
-const ENTITY_TYPES = ['book', 'author', 'series']
+const ENTITY_TYPES = ['book', 'podcast', 'author', 'series']
 const MAX_TEXT_LENGTH = 10000
 
 class Review extends Model {
@@ -57,7 +57,7 @@ class Review extends Model {
   }
 
   /**
-   * Remove reviews of books, authors and series that no longer exist
+   * Remove reviews of books, podcasts, authors and series that no longer exist
    *
    * @returns {Promise<number>} number of reviews removed
    */

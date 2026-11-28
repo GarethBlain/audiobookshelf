@@ -40,6 +40,14 @@ describe('ReviewController', () => {
     return { book: newBook, libraryItem: newLibraryItem, author: newAuthor, series: newSeries }
   }
 
+  async function createPodcast(title) {
+    const podcastLibrary = await Database.libraryModel.create({ name: 'Podcast Library', mediaType: 'podcast' })
+    const podcastFolder = await Database.libraryFolderModel.create({ path: '/podcasts', libraryId: podcastLibrary.id })
+    const podcast = await Database.podcastModel.create({ title, explicit: false, tags: [], genres: [] })
+    const podcastLibraryItem = await Database.libraryItemModel.create({ libraryFiles: [], mediaId: podcast.id, mediaType: 'podcast', libraryId: podcastLibrary.id, libraryFolderId: podcastFolder.id })
+    return { podcast, podcastLibraryItem, podcastLibrary }
+  }
+
   function fakeRes() {
     return {
       status: sinon.stub().returnsThis(),
@@ -199,6 +207,94 @@ describe('ReviewController', () => {
       const res = await call(ReviewController.getForEntity, user, 'GET', 'series', series.id)
       const { related } = res.json.firstCall.args[0]
       expect(related.map((r) => r.entityId)).to.deep.equal([author.id])
+    })
+  })
+
+  describe('podcasts', () => {
+    it('should review a podcast and return its title', async () => {
+      const { podcast } = await createPodcast('Test Podcast')
+      await call(ReviewController.updateForEntity, user, 'PUT', 'podcast', podcast.id, { publicRating: 4, privateNotes: 'Good for the commute' })
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'podcast', podcast.id, { publicRating: 2 })
+
+      const res = await call(ReviewController.getForEntity, user, 'GET', 'podcast', podcast.id)
+      const payload = res.json.firstCall.args[0]
+      expect(payload).to.include({ entityType: 'podcast', name: 'Test Podcast', averageRating: 3, ratingCount: 2 })
+      expect(payload.mine).to.include({ publicRating: 4, privateNotes: 'Good for the commute' })
+      expect(payload.related).to.deep.equal([])
+    })
+
+    it('should return 404 when a book is reviewed as a podcast or a podcast as a book', async () => {
+      const { podcast } = await createPodcast('Test Podcast')
+      expect((await call(ReviewController.getForEntity, user, 'GET', 'podcast', book.id)).sendStatus.calledWith(404)).to.be.true
+      expect((await call(ReviewController.getForEntity, user, 'GET', 'book', podcast.id)).sendStatus.calledWith(404)).to.be.true
+    })
+
+    it('should return 404 when the user cannot access the podcast library', async () => {
+      const { podcast } = await createPodcast('Test Podcast')
+      const restricted = await Database.userModel.create({ username: 'restricted', type: 'user', isActive: true, permissions: { ...permissions, accessAllLibraries: false, librariesAccessible: [library.id] } })
+      const res = await call(ReviewController.getForEntity, restricted, 'GET', 'podcast', podcast.id)
+      expect(res.sendStatus.calledWith(404)).to.be.true
+    })
+
+    it('should delete the reviews of a podcast when its library item is deleted', async () => {
+      sinon.stub(CacheManager, 'purgeCoverCache').resolves()
+      const { podcast, podcastLibraryItem, podcastLibrary } = await createPodcast('Test Podcast')
+      await call(ReviewController.updateForEntity, user, 'PUT', 'podcast', podcast.id, { publicRating: 4 })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 5 })
+
+      await apiRouter.handleDeleteLibraryItem(podcastLibraryItem.id, [], podcastLibrary.id)
+
+      const remaining = await Database.reviewModel.findAll()
+      expect(remaining.map((r) => r.entityType)).to.deep.equal(['book'])
+    })
+  })
+
+  describe('removePublic', () => {
+    async function removePublic(reqUser, id) {
+      const res = fakeRes()
+      await ReviewController.removePublic.bind(apiRouter)({ user: reqUser, params: { id } }, res)
+      return res
+    }
+
+    let admin
+
+    beforeEach(async () => {
+      sinon.stub(Logger, 'error')
+      admin = await Database.userModel.create({ username: 'admin', type: 'admin', isActive: true, permissions })
+    })
+
+    it('should not let a non-admin remove a public review', async () => {
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicRating: 2 })
+      const review = await Database.reviewModel.findOne()
+
+      const res = await removePublic(user, review.id)
+      expect(res.sendStatus.calledWith(403)).to.be.true
+      expect(await Database.reviewModel.count()).to.equal(1)
+    })
+
+    it('should remove the public part and keep the private part', async () => {
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicRating: 1, publicReview: 'Rude words', privateRating: 4, privateNotes: 'Mine' })
+      const review = await Database.reviewModel.findOne()
+
+      const res = await removePublic(admin, review.id)
+      expect(res.sendStatus.calledWith(200)).to.be.true
+
+      await review.reload()
+      expect(review).to.include({ publicRating: null, publicReview: null, privateRating: 4, privateNotes: 'Mine' })
+    })
+
+    it('should delete a review that has no private part', async () => {
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicReview: 'Rude words' })
+      const review = await Database.reviewModel.findOne()
+
+      const res = await removePublic(admin, review.id)
+      expect(res.sendStatus.calledWith(200)).to.be.true
+      expect(await Database.reviewModel.count()).to.equal(0)
+    })
+
+    it('should return 404 for an unknown review', async () => {
+      const res = await removePublic(admin, book.id)
+      expect(res.sendStatus.calledWith(404)).to.be.true
     })
   })
 
