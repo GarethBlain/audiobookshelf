@@ -106,6 +106,49 @@ class Review extends Model {
   }
 
   /**
+   * Ratings of every book, podcast or author in a library: the user's own ratings and the average of public ratings.
+   * Other users' private ratings are never included.
+   *
+   * @param {ReviewEntityType} entityType book, podcast or author
+   * @param {string} libraryId
+   * @param {string} userId
+   * @returns {Promise<{id:string, myPublicRating:number|null, myPrivateRating:number|null, averageRating:number|null, ratingCount:number}[]>}
+   */
+  static async getLibraryRatings(entityType, libraryId, userId) {
+    const { author, libraryItem } = this.sequelize.models
+    // Authors belong to a library directly, books and podcasts through their library item
+    const entityIdsInLibrary = entityType === 'author' ? `SELECT id FROM ${author.getTableName()} WHERE libraryId = :libraryId` : `SELECT mediaId FROM ${libraryItem.getTableName()} WHERE libraryId = :libraryId`
+    const myRating = (column) => this.sequelize.literal(`MAX(CASE WHEN userId = :userId THEN ${column} END)`)
+
+    const rows = await this.findAll({
+      where: {
+        entityType,
+        entityId: { [Op.in]: this.sequelize.literal(`(${entityIdsInLibrary})`) },
+        [Op.or]: [{ publicRating: { [Op.ne]: null } }, { userId }]
+      },
+      attributes: [
+        'entityId',
+        [this.sequelize.fn('AVG', this.sequelize.col('publicRating')), 'averageRating'],
+        [this.sequelize.fn('COUNT', this.sequelize.col('publicRating')), 'ratingCount'],
+        [myRating('publicRating'), 'myPublicRating'],
+        [myRating('privateRating'), 'myPrivateRating']
+      ],
+      group: ['entityId'],
+      replacements: { libraryId, userId },
+      raw: true
+    })
+    return /** @type {any[]} */ (rows)
+      .filter((row) => row.ratingCount || row.myPublicRating || row.myPrivateRating)
+      .map((row) => ({
+        id: row.entityId,
+        myPublicRating: row.myPublicRating,
+        myPrivateRating: row.myPrivateRating,
+        averageRating: row.ratingCount ? Math.round(Number(row.averageRating) * 10) / 10 : null,
+        ratingCount: Number(row.ratingCount)
+      }))
+  }
+
+  /**
    * Review as seen by its owner (public and private parts)
    */
   toJSONForOwner() {

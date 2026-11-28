@@ -3,6 +3,7 @@ const Logger = require('../Logger')
 const Database = require('../Database')
 const SocketAuthority = require('../SocketAuthority')
 const libraryItemsBookFilters = require('../utils/queries/libraryItemsBookFilters')
+const libraryItemsPodcastFilters = require('../utils/queries/libraryItemsPodcastFilters')
 
 /**
  * @typedef RequestUserObject
@@ -39,6 +40,28 @@ function parseText(value) {
   if (value === null || value === undefined) return { valid: true, value: null }
   if (typeof value !== 'string' || value.length > Database.reviewModel.maxTextLength) return { valid: false, value: null }
   return { valid: true, value: value.trim() || null }
+}
+
+/**
+ * Leaves out the ratings of books or podcasts the user is not allowed to see
+ *
+ * @param {import('../models/User')} user
+ * @param {'book'|'podcast'} mediaType
+ * @param {{id:string}[]} ratings
+ */
+async function removeInaccessible(user, mediaType, ratings) {
+  const permissions = mediaType === 'book' ? libraryItemsBookFilters.getUserPermissionBookWhereQuery(user) : libraryItemsPodcastFilters.getUserPermissionPodcastWhereQuery(user)
+  const permissionWhere = permissions.bookWhere || permissions.podcastWhere
+  if (!permissionWhere.length || !ratings.length) return ratings
+
+  const accessible = await Database[`${mediaType}Model`].findAll({
+    attributes: ['id'],
+    where: [{ id: ratings.map((rating) => rating.id) }, ...permissionWhere],
+    replacements: permissions.replacements,
+    raw: true
+  })
+  const accessibleIds = new Set(accessible.map((media) => media.id))
+  return ratings.filter((rating) => accessibleIds.has(rating.id))
 }
 
 class ReviewController {
@@ -159,6 +182,33 @@ class ReviewController {
       where: { userId: req.user.id, entityType: req.reviewEntityType, entityId: req.reviewEntity.id }
     })
     res.sendStatus(200)
+  }
+
+  /**
+   * GET: /api/libraries/:id/ratings
+   * Ratings of the library's books or podcasts and of its authors, for showing next to them in lists.
+   * Kept out of the library item requests so those stay as fast as they are without reviews.
+   *
+   * @param {RequestWithUser & {library:import('../models/Library')}} req
+   * @param {Response} res
+   */
+  async getLibraryRatings(req, res) {
+    const { library, user } = req
+
+    const itemRatings = await Database.reviewModel.getLibraryRatings(library.mediaType, library.id, user.id)
+    const items = await removeInaccessible(user, library.mediaType, itemRatings)
+
+    const authorRatings = library.mediaType === 'book' ? await Database.reviewModel.getLibraryRatings('author', library.id, user.id) : []
+    const authors = await Database.authorModel.findAll({
+      attributes: ['id', 'name'],
+      where: { id: authorRatings.map((rating) => rating.id) },
+      raw: true
+    })
+
+    res.json({
+      items,
+      authors: authorRatings.map((rating) => ({ ...rating, name: authors.find((author) => author.id === rating.id)?.name }))
+    })
   }
 
   /**

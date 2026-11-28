@@ -346,6 +346,7 @@ class ApiRouter {
     // Review Routes
     //
     this.router.patch('/reviews/settings', ReviewController.enabledMiddleware.bind(this), ReviewController.updateSettings.bind(this))
+    this.router.get('/libraries/:id/ratings', LibraryController.middleware.bind(this), ReviewController.enabledMiddleware.bind(this), ReviewController.getLibraryRatings.bind(this))
     this.router.delete('/reviews/:id', ReviewController.enabledMiddleware.bind(this), ReviewController.removePublic.bind(this))
     this.router.get('/reviews/:entityType/:entityId', ReviewController.entityMiddleware.bind(this), ReviewController.getForEntity.bind(this))
     this.router.put('/reviews/:entityType/:entityId', ReviewController.entityMiddleware.bind(this), ReviewController.updateForEntity.bind(this))

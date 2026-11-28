@@ -249,6 +249,65 @@ describe('ReviewController', () => {
     })
   })
 
+  describe('getLibraryRatings', () => {
+    async function getLibraryRatings(reqUser, reqLibrary = library) {
+      const res = fakeRes()
+      await ReviewController.getLibraryRatings.bind(apiRouter)({ user: reqUser, library: reqLibrary }, res)
+      return res.json.firstCall.args[0]
+    }
+
+    it('should return the user ratings and the public average of each book and author', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4, privateRating: 2 })
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicRating: 1, privateRating: 5 })
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'author', author.id, { publicRating: 3 })
+
+      const payload = await getLibraryRatings(user)
+      expect(payload.items).to.deep.equal([{ id: book.id, myPublicRating: 4, myPrivateRating: 2, averageRating: 2.5, ratingCount: 2 }])
+      expect(payload.authors).to.deep.equal([{ id: author.id, name: 'Test Author', myPublicRating: null, myPrivateRating: null, averageRating: 3, ratingCount: 1 }])
+    })
+
+    it('should include a book the user only rated privately', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { privateRating: 5 })
+
+      const payload = await getLibraryRatings(user)
+      expect(payload.items).to.deep.equal([{ id: book.id, myPublicRating: null, myPrivateRating: 5, averageRating: null, ratingCount: 0 }])
+    })
+
+    it('should leave out books that only have another user private rating or review text', async () => {
+      const { book: textOnlyBook } = await createBook('Text Only Book')
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { privateRating: 5, privateNotes: 'Secret' })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', textOnlyBook.id, { publicReview: 'No stars' })
+
+      const payload = await getLibraryRatings(user)
+      expect(payload.items).to.deep.equal([])
+    })
+
+    it('should only return ratings from the requested library', async () => {
+      const { podcast, podcastLibrary } = await createPodcast('Test Podcast')
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4 })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'author', author.id, { publicRating: 5 })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'podcast', podcast.id, { privateRating: 3 })
+
+      const bookPayload = await getLibraryRatings(user)
+      expect(bookPayload.items.map((item) => item.id)).to.deep.equal([book.id])
+
+      const podcastPayload = await getLibraryRatings(user, podcastLibrary)
+      expect(podcastPayload.items).to.deep.equal([{ id: podcast.id, myPublicRating: null, myPrivateRating: 3, averageRating: null, ratingCount: 0 }])
+      expect(podcastPayload.authors).to.deep.equal([])
+    })
+
+    it('should leave out books the user is not allowed to see', async () => {
+      const { book: explicitBook } = await createBook('Explicit Book')
+      await explicitBook.update({ explicit: true })
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicRating: 4 })
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', explicitBook.id, { publicRating: 5 })
+      const restricted = await Database.userModel.create({ username: 'restricted', type: 'user', isActive: true, permissions: { ...permissions, accessExplicitContent: false } })
+
+      expect((await getLibraryRatings(user)).items).to.have.length(2)
+      expect((await getLibraryRatings(restricted)).items.map((item) => item.id)).to.deep.equal([book.id])
+    })
+  })
+
   describe('removePublic', () => {
     async function removePublic(reqUser, id) {
       const res = fakeRes()
