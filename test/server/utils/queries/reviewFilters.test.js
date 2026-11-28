@@ -107,9 +107,22 @@ describe('reviewFilters', () => {
       expect(await getTitles(user, { filterBy: `publicRating.${encode('none')}` })).to.deep.equal(['B', 'D'])
     })
 
-    it('should filter by an average rating and up', async () => {
-      expect(await getTitles(user, { filterBy: `averageRating.${encode('3')}` })).to.deep.equal(['A', 'B', 'C'])
-      expect(await getTitles(user, { filterBy: `averageRating.${encode('4')}` })).to.deep.equal(['B'])
+    it('should filter by a private or public rating and up', async () => {
+      expect(await getTitles(user, { filterBy: `privateRating.${encode('2+')}` })).to.deep.equal(['A', 'B'])
+      expect(await getTitles(user, { filterBy: `privateRating.${encode('4+')}` })).to.deep.equal(['B'])
+      expect(await getTitles(user, { filterBy: `publicRating.${encode('3+')}` })).to.deep.equal(['A', 'C'])
+    })
+
+    it('should filter by a private or public rating and under, leaving out unrated books', async () => {
+      expect(await getTitles(user, { filterBy: `privateRating.${encode('2-')}` })).to.deep.equal(['A'])
+      expect(await getTitles(user, { filterBy: `publicRating.${encode('3-')}` })).to.deep.equal(['C'])
+      expect(await getTitles(user, { filterBy: `publicRating.${encode('2-')}` })).to.deep.equal([])
+    })
+
+    it('should filter by an average rating and up or and under', async () => {
+      expect(await getTitles(user, { filterBy: `averageRating.${encode('3+')}` })).to.deep.equal(['A', 'B', 'C'])
+      expect(await getTitles(user, { filterBy: `averageRating.${encode('4+')}` })).to.deep.equal(['B'])
+      expect(await getTitles(user, { filterBy: `averageRating.${encode('3-')}` })).to.deep.equal(['A', 'C'])
       expect(await getTitles(user, { filterBy: `averageRating.${encode('none')}` })).to.deep.equal(['D'])
     })
 
@@ -124,7 +137,7 @@ describe('reviewFilters', () => {
     })
 
     it('should combine a rating filter with a rating sort', async () => {
-      expect(await getTitles(user, { filterBy: `averageRating.${encode('3')}`, sortBy: 'privateRating', sortDesc: true })).to.deep.equal(['B', 'A', 'C'])
+      expect(await getTitles(user, { filterBy: `averageRating.${encode('3+')}`, sortBy: 'privateRating', sortDesc: true })).to.deep.equal(['B', 'A', 'C'])
     })
 
     it('should list every matching book of a series when series are collapsed', async () => {
@@ -137,6 +150,7 @@ describe('reviewFilters', () => {
 
     it('should ignore a filter value that is not a rating', async () => {
       expect(await getTitles(user, { filterBy: `privateRating.${encode('6')}` })).to.have.length(4)
+      expect(await getTitles(user, { filterBy: `privateRating.${encode('4-5')}` })).to.have.length(4)
     })
 
     it('should ignore rating sorts and filters when reviews are disabled', async () => {
@@ -207,7 +221,7 @@ describe('reviewFilters', () => {
     it('should filter series by their own rating', async () => {
       expect(await getSeriesNames(`privateRating.${encode('4')}`, 'name', false)).to.deep.equal(['Series B'])
       expect(await getSeriesNames(`publicRating.${encode('none')}`, 'name', false)).to.deep.equal(['Series A', 'Series C'])
-      expect(await getSeriesNames(`averageRating.${encode('3')}`, 'name', false)).to.deep.equal(['Series A'])
+      expect(await getSeriesNames(`averageRating.${encode('3+')}`, 'name', false)).to.deep.equal(['Series A'])
     })
 
     it('should sort authors by their own rating', async () => {

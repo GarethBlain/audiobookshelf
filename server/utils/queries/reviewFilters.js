@@ -51,10 +51,10 @@ module.exports = {
 
   /**
    * Where options for filtering by a rating.
-   * The user's own ratings match a number of stars exactly, the average matches that many stars and up.
    *
    * @param {string} group one of RATING_KEYS
-   * @param {string} value 1 to 5, "none" for rows without that rating, or "finished-none" for books the user finished without giving that rating
+   * @param {string} value 1 to 5 for that many stars exactly, with "+" for that many and up or "-" for that many and under,
+   *   "none" for rows without that rating, or "finished-none" for books the user finished without giving that rating
    * @param {import('../../models/Review').ReviewEntityType} entityType
    * @returns {Sequelize.WhereOptions}
    */
@@ -68,9 +68,11 @@ module.exports = {
       return [Sequelize.where(rating, null), Sequelize.literal('EXISTS (SELECT 1 FROM mediaProgresses mp WHERE mp.userId = :userId AND mp.mediaItemId = `book`.`id` AND mp.isFinished = 1)')]
     }
 
-    const stars = Number(value)
-    if (!Number.isInteger(stars) || stars < 1 || stars > 5) return {}
+    const [, stars, range] = /^([1-5])([+-]?)$/.exec(value) || []
+    if (!stars) return {}
 
-    return Sequelize.where(rating, group === 'averageRating' ? { [Sequelize.Op.gte]: stars } : stars)
+    // Rows without the rating match none of these, so "and under" does not include them
+    const operator = range === '+' ? Sequelize.Op.gte : range === '-' ? Sequelize.Op.lte : Sequelize.Op.eq
+    return Sequelize.where(rating, { [operator]: Number(stars) })
   }
 }
