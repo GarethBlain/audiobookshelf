@@ -209,7 +209,11 @@ class ReviewController {
 
     res.json({
       items,
-      authors: authorRatings.map((rating) => ({ ...rating, name: authors.find((author) => author.id === rating.id)?.name })),
+      // Lists name a book's authors as text, usually as their names and as "Last, First" when sorted that way
+      authors: authorRatings.map((rating) => {
+        const name = authors.find((author) => author.id === rating.id)?.name
+        return { ...rating, name, lastFirst: Database.authorModel.getLastFirst(name) }
+      }),
       series
     })
   }

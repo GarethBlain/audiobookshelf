@@ -265,7 +265,7 @@ describe('ReviewController', () => {
 
       const payload = await getLibraryRatings(user)
       expect(payload.items).to.deep.equal([{ id: book.id, myPublicRating: 4, myPrivateRating: 2, averageRating: 1, ratingCount: 1 }])
-      expect(payload.authors).to.deep.equal([{ id: author.id, name: 'Test Author', myPublicRating: null, myPrivateRating: null, averageRating: 3, ratingCount: 1 }])
+      expect(payload.authors).to.deep.equal([{ id: author.id, name: 'Test Author', lastFirst: 'Author, Test', myPublicRating: null, myPrivateRating: null, averageRating: 3, ratingCount: 1 }])
       expect(payload.series).to.deep.equal([{ id: series.id, myPublicRating: null, myPrivateRating: 5, averageRating: null, ratingCount: 0 }])
     })
 
