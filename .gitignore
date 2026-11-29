@@ -1,0 +1,3 @@
+# Pictures fetched from the web on the first run. They are other people's pictures, so they are not kept here.
+/pictures/
+__pycache__/
