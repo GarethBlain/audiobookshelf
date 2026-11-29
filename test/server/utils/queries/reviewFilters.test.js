@@ -140,12 +140,34 @@ describe('reviewFilters', () => {
       expect(await getTitles(user, { filterBy: `averageRating.${encode('3+')}`, sortBy: 'privateRating', sortDesc: true })).to.deep.equal(['B', 'A', 'C'])
     })
 
-    it('should list every matching book of a series when series are collapsed', async () => {
+    it('should collapse the matching books of a series when series are collapsed', async () => {
       await createBook('E', { mine: { privateRating: 4 }, seriesName: 'Saga' })
       await createBook('F', { mine: { privateRating: 4 }, seriesName: 'Saga' })
+      await createBook('G', { mine: { privateRating: 1 }, seriesName: 'Saga' })
+      await createBook('H', { mine: { privateRating: 4 } })
 
-      expect(await getTitles(user, { filterBy: `privateRating.${encode('4')}`, collapseseries: true })).to.deep.equal(['E', 'F'])
-      expect(await getTitles(user, { sortBy: 'privateRating', sortDesc: true, collapseseries: true })).to.have.length(5)
+      const options = { sortBy: 'media.metadata.title', sortDesc: false, collapseseries: true, mediaType: 'book', include: [], limit: 50, offset: 0 }
+      const { libraryItems, count } = await libraryFilters.getFilteredLibraryItems(library.id, user, { ...options, filterBy: `privateRating.${encode('4')}` })
+
+      expect(count).to.equal(2)
+      expect(libraryItems.map((libraryItem) => libraryItem.collapsedSeries?.name ?? libraryItem.media.title)).to.deep.equal(['H', 'Saga'])
+      expect(libraryItems[1].collapsedSeries.libraryItemIds).to.have.length(2)
+      expect(libraryItems[1].collapsedSeries.numBooks).to.equal(3)
+
+      // Every kind of rating filter runs with series collapsed
+      const getNames = async (filterBy) => {
+        const result = await libraryFilters.getFilteredLibraryItems(library.id, user, { ...options, filterBy })
+        return result.libraryItems.map((libraryItem) => libraryItem.collapsedSeries?.name ?? libraryItem.media.title)
+      }
+      expect(await getNames(`privateRating.${encode('2-')}`)).to.deep.equal(['A', 'Saga'])
+      expect(await getNames(`publicRating.${encode('none')}`)).to.deep.equal(['B', 'D', 'H', 'Saga'])
+      expect(await getNames(`averageRating.${encode('4+')}`)).to.deep.equal(['B'])
+      const finished = await Database.bookModel.findOne({ where: { title: 'G' } })
+      await Database.mediaProgressModel.create({ userId: user.id, mediaItemId: finished.id, mediaItemType: 'book', isFinished: true })
+      expect(await getNames(`publicRating.${encode('finished-none')}`)).to.deep.equal(['Saga'])
+
+      // A, B, C, D, H and one card for the series
+      expect(await getTitles(user, { sortBy: 'privateRating', sortDesc: true, collapseseries: true })).to.have.length(6)
     })
 
     it('should ignore a filter value that is not a rating', async () => {

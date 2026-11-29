@@ -12,11 +12,12 @@ const RATING_KEYS = ['privateRating', 'publicRating', 'averageRating']
 
 /**
  * @param {string} key one of RATING_KEYS
- * @param {import('../../models/Review').ReviewEntityType} entityType also the name of the list query's main model
+ * @param {import('../../models/Review').ReviewEntityType} entityType
+ * @param {string} [tableName] what the query calls the table of the rated rows, where that is not the entity type
  * @returns {string} sub-query for that rating of the row, null when it has none
  */
-function getRatingQuery(key, entityType) {
-  const reviewsOfRow = `r.entityType = '${entityType}' AND r.entityId = \`${entityType}\`.\`id\``
+function getRatingQuery(key, entityType, tableName = entityType) {
+  const reviewsOfRow = `r.entityType = '${entityType}' AND r.entityId = \`${tableName}\`.\`id\``
   if (key === 'averageRating') {
     // Rounded the same as the average that is shown
     return `(SELECT ROUND(AVG(r.publicRating), 1) FROM reviews r WHERE ${reviewsOfRow})`
@@ -56,16 +57,17 @@ module.exports = {
    * @param {string} value 1 to 5 for that many stars exactly, with "+" for that many and up or "-" for that many and under,
    *   "none" for rows without that rating, or "finished-none" for books the user finished without giving that rating
    * @param {import('../../models/Review').ReviewEntityType} entityType
+   * @param {string} [tableName] what the query calls the table of the rated rows, where that is not the entity type
    * @returns {Sequelize.WhereOptions}
    */
-  getWhere(group, value, entityType) {
-    const rating = Sequelize.literal(getRatingQuery(group, entityType))
+  getWhere(group, value, entityType, tableName = entityType) {
+    const rating = Sequelize.literal(getRatingQuery(group, entityType, tableName))
 
     if (value === 'none') {
       return Sequelize.where(rating, null)
     }
     if (value === 'finished-none' && entityType === 'book' && group !== 'averageRating') {
-      return [Sequelize.where(rating, null), Sequelize.literal('EXISTS (SELECT 1 FROM mediaProgresses mp WHERE mp.userId = :userId AND mp.mediaItemId = `book`.`id` AND mp.isFinished = 1)')]
+      return [Sequelize.where(rating, null), Sequelize.literal(`EXISTS (SELECT 1 FROM mediaProgresses mp WHERE mp.userId = :userId AND mp.mediaItemId = \`${tableName}\`.\`id\` AND mp.isFinished = 1)`)]
     }
 
     const [, stars, range] = /^([1-5])([+-]?)$/.exec(value) || []

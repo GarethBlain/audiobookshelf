@@ -418,10 +418,6 @@ module.exports = {
     if (filterGroup === 'series' && collapseseries) {
       collapseseries = false
     }
-    // A rating filter is about each book, so every matching book is listed
-    if (reviewFilters.isRatingKey(filterGroup) && collapseseries) {
-      collapseseries = false
-    }
     if (filterGroup !== 'series' && sortBy === 'sequence') {
       sortBy = 'media.metadata.title'
     }
@@ -589,6 +585,9 @@ module.exports = {
         seriesWhere = {
           ['$books.authors.id$']: null
         }
+      } else if (reviewFilters.isRatingKey(filterGroup)) {
+        // The rating sub-query names the books table, which the series query calls "books"
+        seriesBookWhere = [reviewFilters.getWhere(filterGroup, filterValue, 'book', 'books'), ...userPermissionBookWhere.bookWhere].flat()
       } else {
         seriesBookWhere = bookWhere
       }
