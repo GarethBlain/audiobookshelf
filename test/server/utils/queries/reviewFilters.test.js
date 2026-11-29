@@ -87,9 +87,11 @@ describe('reviewFilters', () => {
       expect(await getTitles(user, { sortBy: 'publicRating', sortDesc: true })).to.deep.equal(['A', 'C', 'D', 'B'])
     })
 
-    it('should sort by the average of everyone public ratings', async () => {
-      // A: (5 + 1) / 2 = 3, B: 4, C: 3, D: none
-      expect(await getTitles(user, { sortBy: 'averageRating', sortDesc: true })).to.deep.equal(['B', 'C', 'A', 'D'])
+    it('should sort by the average of the other users public ratings', async () => {
+      // Without the public rating of the user asking. A: 1, B: 4, C: none, D: none
+      expect(await getTitles(user, { sortBy: 'averageRating', sortDesc: true })).to.deep.equal(['B', 'A', 'D', 'C'])
+      // A: 5, B: none, C: 3, D: none
+      expect(await getTitles(otherUser, { sortBy: 'averageRating', sortDesc: true })).to.deep.equal(['A', 'C', 'D', 'B'])
     })
 
     it('should sort by the ratings of the user asking, never by another user private rating', async () => {
@@ -120,10 +122,11 @@ describe('reviewFilters', () => {
     })
 
     it('should filter by an average rating and up or and under', async () => {
-      expect(await getTitles(user, { filterBy: `averageRating.${encode('3+')}` })).to.deep.equal(['A', 'B', 'C'])
+      expect(await getTitles(user, { filterBy: `averageRating.${encode('1+')}` })).to.deep.equal(['A', 'B'])
       expect(await getTitles(user, { filterBy: `averageRating.${encode('4+')}` })).to.deep.equal(['B'])
-      expect(await getTitles(user, { filterBy: `averageRating.${encode('3-')}` })).to.deep.equal(['A', 'C'])
-      expect(await getTitles(user, { filterBy: `averageRating.${encode('none')}` })).to.deep.equal(['D'])
+      expect(await getTitles(user, { filterBy: `averageRating.${encode('3-')}` })).to.deep.equal(['A'])
+      // C only has the public rating of the user asking
+      expect(await getTitles(user, { filterBy: `averageRating.${encode('none')}` })).to.deep.equal(['C', 'D'])
     })
 
     it('should filter by finished books without that rating', async () => {
@@ -137,7 +140,7 @@ describe('reviewFilters', () => {
     })
 
     it('should combine a rating filter with a rating sort', async () => {
-      expect(await getTitles(user, { filterBy: `averageRating.${encode('3+')}`, sortBy: 'privateRating', sortDesc: true })).to.deep.equal(['B', 'A', 'C'])
+      expect(await getTitles(user, { filterBy: `averageRating.${encode('1+')}`, sortBy: 'privateRating', sortDesc: true })).to.deep.equal(['B', 'A'])
     })
 
     it('should collapse the matching books of a series when series are collapsed', async () => {
@@ -189,18 +192,19 @@ describe('reviewFilters', () => {
     beforeEach(async () => {
       podcastLibrary = await Database.libraryModel.create({ name: 'Podcast Library', mediaType: 'podcast', settings: {} })
       const podcastFolder = await Database.libraryFolderModel.create({ path: '/podcasts', libraryId: podcastLibrary.id })
-      const ratings = { A: { privateRating: 3 }, B: { privateRating: 5, publicRating: 2 }, C: null }
-      for (const [title, mine] of Object.entries(ratings)) {
+      // Mine, then the other user's
+      const ratings = { A: [{ privateRating: 3 }, { publicRating: 4 }], B: [{ privateRating: 5, publicRating: 2 }], C: [] }
+      for (const [title, [mine, other]] of Object.entries(ratings)) {
         const podcast = await Database.podcastModel.create({ title, explicit: false, tags: [], genres: [] })
         await Database.libraryItemModel.create({ title, titleIgnorePrefix: title, libraryFiles: [], mediaId: podcast.id, mediaType: 'podcast', libraryId: podcastLibrary.id, libraryFolderId: podcastFolder.id })
-        await rate('podcast', podcast.id, mine)
+        await rate('podcast', podcast.id, mine, other)
       }
     })
 
     it('should sort and filter podcasts by rating', async () => {
       const options = { mediaType: 'podcast', libraryId: podcastLibrary.id }
       expect(await getTitles(user, { ...options, sortBy: 'privateRating', sortDesc: true })).to.deep.equal(['B', 'A', 'C'])
-      expect(await getTitles(user, { ...options, sortBy: 'averageRating', sortDesc: true })).to.deep.equal(['B', 'C', 'A'])
+      expect(await getTitles(user, { ...options, sortBy: 'averageRating', sortDesc: true })).to.deep.equal(['A', 'C', 'B'])
       expect(await getTitles(user, { ...options, filterBy: `privateRating.${encode('3')}` })).to.deep.equal(['A'])
       expect(await getTitles(user, { ...options, filterBy: `publicRating.${encode('none')}` })).to.deep.equal(['A', 'C'])
     })
@@ -237,7 +241,7 @@ describe('reviewFilters', () => {
     it('should sort series by their own rating', async () => {
       expect(await getSeriesNames(null, 'privateRating', true)).to.deep.equal(['Series B', 'Series A', 'Series C'])
       expect(await getSeriesNames(null, 'publicRating', true)).to.deep.equal(['Series B', 'Series C', 'Series A'])
-      expect(await getSeriesNames(null, 'averageRating', true)).to.deep.equal(['Series A', 'Series B', 'Series C'])
+      expect(await getSeriesNames(null, 'averageRating', true)).to.deep.equal(['Series A', 'Series C', 'Series B'])
     })
 
     it('should filter series by their own rating', async () => {
@@ -248,7 +252,7 @@ describe('reviewFilters', () => {
 
     it('should sort authors by their own rating', async () => {
       expect(await getAuthorNames({ sort: 'privateRating', desc: '1' })).to.deep.equal(['Author C', 'Author B', 'Author A'])
-      expect(await getAuthorNames({ sort: 'averageRating', desc: '1' })).to.deep.equal(['Author C', 'Author A', 'Author B'])
+      expect(await getAuthorNames({ sort: 'averageRating', desc: '1' })).to.deep.equal(['Author C', 'Author B', 'Author A'])
     })
 
     it('should sort a page of authors by their own rating', async () => {

@@ -4,7 +4,7 @@ const Sequelize = require('sequelize')
  * Sorting and filtering lists of books, podcasts, series and authors by rating.
  *
  * There are three ratings to sort or filter by, each on its own: the user's private rating, the user's public rating
- * and the average of everyone's public ratings. Each is a sub-query on the reviews table, so the list queries need
+ * and the average of the other users' public ratings. Each is a sub-query on the reviews table, so the list queries need
  * no extra join. A query that uses one needs a `userId` replacement.
  */
 
@@ -19,8 +19,8 @@ const RATING_KEYS = ['privateRating', 'publicRating', 'averageRating']
 function getRatingQuery(key, entityType, tableName = entityType) {
   const reviewsOfRow = `r.entityType = '${entityType}' AND r.entityId = \`${tableName}\`.\`id\``
   if (key === 'averageRating') {
-    // Rounded the same as the average that is shown
-    return `(SELECT ROUND(AVG(r.publicRating), 1) FROM reviews r WHERE ${reviewsOfRow})`
+    // The user's own rating is left out, it has a rating of its own. Rounded the same as the average that is shown.
+    return `(SELECT ROUND(AVG(r.publicRating), 1) FROM reviews r WHERE r.userId != :userId AND ${reviewsOfRow})`
   }
   return `(SELECT r.${key} FROM reviews r WHERE r.userId = :userId AND ${reviewsOfRow})`
 }

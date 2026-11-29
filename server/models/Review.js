@@ -76,13 +76,15 @@ class Review extends Model {
   }
 
   /**
-   * Average of public ratings and number of public ratings per entity
+   * Average and number of the other users' public ratings per entity. The user's own rating is left out,
+   * so the average says what everyone else thinks.
    *
    * @param {ReviewEntityType[]} entityTypes
    * @param {string[]} entityIds
+   * @param {string} userId the user asking
    * @returns {Promise<Map<string, {averageRating:number, ratingCount:number}>>} keyed by entity id
    */
-  static async getPublicRatingStats(entityTypes, entityIds) {
+  static async getPublicRatingStats(entityTypes, entityIds, userId) {
     const stats = new Map()
     if (!entityIds.length) return stats
 
@@ -90,6 +92,7 @@ class Review extends Model {
       where: {
         entityType: entityTypes,
         entityId: entityIds,
+        userId: { [Op.ne]: userId },
         publicRating: { [Op.ne]: null }
       },
       attributes: ['entityId', [this.sequelize.fn('AVG', this.sequelize.col('publicRating')), 'averageRating'], [this.sequelize.fn('COUNT', this.sequelize.col('publicRating')), 'ratingCount']],
@@ -106,8 +109,8 @@ class Review extends Model {
   }
 
   /**
-   * Ratings of every book, podcast, author or series in a library: the user's own ratings and the average of public ratings.
-   * Other users' private ratings are never included.
+   * Ratings of every book, podcast, author or series in a library: the user's own ratings and the average of the
+   * other users' public ratings. Other users' private ratings are never included.
    *
    * @param {ReviewEntityType} entityType
    * @param {string} libraryId
@@ -120,6 +123,7 @@ class Review extends Model {
     const libraryModel = { author, series }[entityType]
     const entityIdsInLibrary = libraryModel ? `SELECT id FROM ${libraryModel.getTableName()} WHERE libraryId = :libraryId` : `SELECT mediaId FROM ${libraryItem.getTableName()} WHERE libraryId = :libraryId`
     const myRating = (column) => this.sequelize.literal(`MAX(CASE WHEN userId = :userId THEN ${column} END)`)
+    const othersPublicRating = 'CASE WHEN userId != :userId THEN publicRating END'
 
     const rows = await this.findAll({
       where: {
@@ -129,8 +133,8 @@ class Review extends Model {
       },
       attributes: [
         'entityId',
-        [this.sequelize.fn('AVG', this.sequelize.col('publicRating')), 'averageRating'],
-        [this.sequelize.fn('COUNT', this.sequelize.col('publicRating')), 'ratingCount'],
+        [this.sequelize.literal(`AVG(${othersPublicRating})`), 'averageRating'],
+        [this.sequelize.literal(`COUNT(${othersPublicRating})`), 'ratingCount'],
         [myRating('publicRating'), 'myPublicRating'],
         [myRating('privateRating'), 'myPrivateRating']
       ],

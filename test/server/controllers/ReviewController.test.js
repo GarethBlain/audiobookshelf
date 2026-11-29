@@ -153,7 +153,7 @@ describe('ReviewController', () => {
   })
 
   describe('getForEntity', () => {
-    it('should keep private parts private and average public ratings', async () => {
+    it('should keep private parts private and average the other users public ratings', async () => {
       await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4, publicReview: 'Great', privateRating: 1, privateNotes: 'Secret' })
       await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicRating: 2, privateNotes: 'Other secret' })
 
@@ -164,8 +164,9 @@ describe('ReviewController', () => {
       expect(payload.reviews).to.have.length(1)
       expect(payload.reviews[0]).to.deep.include({ username: 'reader', rating: 4, review: 'Great' })
       expect(JSON.stringify(payload.reviews)).to.not.include('Secret')
-      expect(payload.averageRating).to.equal(3)
-      expect(payload.ratingCount).to.equal(2)
+      // The rating of the user asking is left out of the average
+      expect(payload.averageRating).to.equal(4)
+      expect(payload.ratingCount).to.equal(1)
     })
 
     it('should not list another user review that only has private parts', async () => {
@@ -199,7 +200,7 @@ describe('ReviewController', () => {
       const { related } = res.json.firstCall.args[0]
 
       expect(related).to.have.length(2)
-      expect(related.find((r) => r.entityType === 'author')).to.deep.include({ entityId: author.id, name: 'Test Author', myPublicRating: 5, myPrivateRating: 2, averageRating: 5, ratingCount: 1 })
+      expect(related.find((r) => r.entityType === 'author')).to.deep.include({ entityId: author.id, name: 'Test Author', myPublicRating: 5, myPrivateRating: 2, averageRating: null, ratingCount: 0 })
       expect(related.find((r) => r.entityType === 'series')).to.deep.include({ entityId: series.id, name: 'Test Series', myPublicRating: null, myPrivateRating: 4, averageRating: 2, ratingCount: 1 })
     })
 
@@ -218,7 +219,7 @@ describe('ReviewController', () => {
 
       const res = await call(ReviewController.getForEntity, user, 'GET', 'podcast', podcast.id)
       const payload = res.json.firstCall.args[0]
-      expect(payload).to.include({ entityType: 'podcast', name: 'Test Podcast', averageRating: 3, ratingCount: 2 })
+      expect(payload).to.include({ entityType: 'podcast', name: 'Test Podcast', averageRating: 2, ratingCount: 1 })
       expect(payload.mine).to.include({ publicRating: 4, privateNotes: 'Good for the commute' })
       expect(payload.related).to.deep.equal([])
     })
@@ -256,14 +257,14 @@ describe('ReviewController', () => {
       return res.json.firstCall.args[0]
     }
 
-    it('should return the user ratings and the public average of each book, author and series', async () => {
+    it('should return the user ratings and the average of the other users of each book, author and series', async () => {
       await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicRating: 4, privateRating: 2 })
       await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicRating: 1, privateRating: 5 })
       await call(ReviewController.updateForEntity, otherUser, 'PUT', 'author', author.id, { publicRating: 3 })
       await call(ReviewController.updateForEntity, user, 'PUT', 'series', series.id, { privateRating: 5 })
 
       const payload = await getLibraryRatings(user)
-      expect(payload.items).to.deep.equal([{ id: book.id, myPublicRating: 4, myPrivateRating: 2, averageRating: 2.5, ratingCount: 2 }])
+      expect(payload.items).to.deep.equal([{ id: book.id, myPublicRating: 4, myPrivateRating: 2, averageRating: 1, ratingCount: 1 }])
       expect(payload.authors).to.deep.equal([{ id: author.id, name: 'Test Author', myPublicRating: null, myPrivateRating: null, averageRating: 3, ratingCount: 1 }])
       expect(payload.series).to.deep.equal([{ id: series.id, myPublicRating: null, myPrivateRating: 5, averageRating: null, ratingCount: 0 }])
     })

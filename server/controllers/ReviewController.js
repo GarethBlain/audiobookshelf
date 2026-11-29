@@ -69,7 +69,7 @@ class ReviewController {
 
   /**
    * GET: /api/reviews/:entityType/:entityId
-   * The user's own review, other users' public reviews and the public rating average,
+   * The user's own review, other users' public reviews and the average of their public ratings,
    * plus the user's ratings of related authors and series
    *
    * @param {RequestWithReviewEntity} req
@@ -90,7 +90,7 @@ class ReviewController {
           where: { userId: req.user.id, entityType: relatedTypes, entityId: relatedIds }
         })
       : []
-    const stats = await Database.reviewModel.getPublicRatingStats([entityType, ...relatedTypes], [entity.id, ...relatedIds])
+    const stats = await Database.reviewModel.getPublicRatingStats([entityType, ...relatedTypes], [entity.id, ...relatedIds], req.user.id)
 
     const mine = reviews.find((review) => review.userId === req.user.id)
     const publicReviews = reviews.filter((review) => review.userId !== req.user.id && (review.publicRating || review.publicReview))
