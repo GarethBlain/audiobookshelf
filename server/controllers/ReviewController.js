@@ -112,7 +112,10 @@ class ReviewController {
           myPublicRating: myReview?.publicRating ?? null,
           myPrivateRating: myReview?.privateRating ?? null,
           averageRating: stats.get(r.entity.id)?.averageRating ?? null,
-          ratingCount: stats.get(r.entity.id)?.ratingCount ?? 0
+          ratingCount: stats.get(r.entity.id)?.ratingCount ?? 0,
+          reviewCount: stats.get(r.entity.id)?.reviewCount ?? 0,
+          myHasPublicReview: !!myReview?.publicReview,
+          myHasPrivateNotes: !!myReview?.privateNotes
         }
       })
     })

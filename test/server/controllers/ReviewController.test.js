@@ -204,6 +204,17 @@ describe('ReviewController', () => {
       expect(related.find((r) => r.entityType === 'series')).to.deep.include({ entityId: series.id, name: 'Test Series', myPublicRating: null, myPrivateRating: 4, averageRating: 2, ratingCount: 1 })
     })
 
+    it('should count the written reviews of related authors and series and say whether the user wrote one', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'author', author.id, { publicRating: 5, publicReview: 'Favourite', privateNotes: 'Read more' })
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'series', series.id, { publicRating: 2, publicReview: 'Slow' })
+
+      const res = await call(ReviewController.getForEntity, user, 'GET', 'book', book.id)
+      const { related } = res.json.firstCall.args[0]
+
+      expect(related.find((r) => r.entityType === 'author')).to.deep.include({ reviewCount: 0, myHasPublicReview: true, myHasPrivateNotes: true })
+      expect(related.find((r) => r.entityType === 'series')).to.deep.include({ averageRating: 2, ratingCount: 1, reviewCount: 1, myHasPublicReview: false, myHasPrivateNotes: false })
+    })
+
     it('should include the authors of the books on a series', async () => {
       const res = await call(ReviewController.getForEntity, user, 'GET', 'series', series.id)
       const { related } = res.json.firstCall.args[0]
@@ -264,25 +275,47 @@ describe('ReviewController', () => {
       await call(ReviewController.updateForEntity, user, 'PUT', 'series', series.id, { privateRating: 5 })
 
       const payload = await getLibraryRatings(user)
-      expect(payload.items).to.deep.equal([{ id: book.id, myPublicRating: 4, myPrivateRating: 2, averageRating: 1, ratingCount: 1 }])
-      expect(payload.authors).to.deep.equal([{ id: author.id, name: 'Test Author', lastFirst: 'Author, Test', myPublicRating: null, myPrivateRating: null, averageRating: 3, ratingCount: 1 }])
-      expect(payload.series).to.deep.equal([{ id: series.id, myPublicRating: null, myPrivateRating: 5, averageRating: null, ratingCount: 0 }])
+      expect(payload.items).to.deep.equal([{ id: book.id, myPublicRating: 4, myPrivateRating: 2, averageRating: 1, ratingCount: 1, reviewCount: 0, myHasPublicReview: false, myHasPrivateNotes: false }])
+      expect(payload.authors).to.deep.equal([{ id: author.id, name: 'Test Author', lastFirst: 'Author, Test', myPublicRating: null, myPrivateRating: null, averageRating: 3, ratingCount: 1, reviewCount: 0, myHasPublicReview: false, myHasPrivateNotes: false }])
+      expect(payload.series).to.deep.equal([{ id: series.id, myPublicRating: null, myPrivateRating: 5, averageRating: null, ratingCount: 0, reviewCount: 0, myHasPublicReview: false, myHasPrivateNotes: false }])
     })
 
     it('should include a book the user only rated privately', async () => {
       await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { privateRating: 5 })
 
       const payload = await getLibraryRatings(user)
-      expect(payload.items).to.deep.equal([{ id: book.id, myPublicRating: null, myPrivateRating: 5, averageRating: null, ratingCount: 0 }])
+      expect(payload.items).to.deep.equal([{ id: book.id, myPublicRating: null, myPrivateRating: 5, averageRating: null, ratingCount: 0, reviewCount: 0, myHasPublicReview: false, myHasPrivateNotes: false }])
     })
 
-    it('should leave out books that only have another user private rating or review text', async () => {
-      const { book: textOnlyBook } = await createBook('Text Only Book')
+    it('should count the other users written reviews and say whether the user wrote a review or notes', async () => {
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { privateRating: 4, privateNotes: 'Mine' })
+      await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { publicRating: 2, publicReview: 'Too long' })
+      const thirdUser = await Database.userModel.create({ username: 'third', type: 'user', isActive: true, permissions })
+      await call(ReviewController.updateForEntity, thirdUser, 'PUT', 'book', book.id, { publicReview: 'No stars from me' })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'author', author.id, { publicRating: 5, publicReview: 'Favourite' })
+
+      const payload = await getLibraryRatings(user)
+      expect(payload.items).to.deep.equal([{ id: book.id, myPublicRating: null, myPrivateRating: 4, averageRating: 2, ratingCount: 1, reviewCount: 2, myHasPublicReview: false, myHasPrivateNotes: true }])
+      expect(payload.authors[0]).to.include({ reviewCount: 0, myHasPublicReview: true, myHasPrivateNotes: false })
+    })
+
+    it('should leave out books that only have another user private rating or notes', async () => {
       await call(ReviewController.updateForEntity, otherUser, 'PUT', 'book', book.id, { privateRating: 5, privateNotes: 'Secret' })
-      await call(ReviewController.updateForEntity, user, 'PUT', 'book', textOnlyBook.id, { publicReview: 'No stars' })
 
       const payload = await getLibraryRatings(user)
       expect(payload.items).to.deep.equal([])
+    })
+
+    it('should include books the user only wrote notes or a review for, without stars', async () => {
+      const { book: notesOnlyBook } = await createBook('Notes Only Book')
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', book.id, { publicReview: 'No stars' })
+      await call(ReviewController.updateForEntity, user, 'PUT', 'book', notesOnlyBook.id, { privateNotes: 'Mine only' })
+
+      const payload = await getLibraryRatings(user)
+      expect(payload.items).to.have.deep.members([
+        { id: book.id, myPublicRating: null, myPrivateRating: null, averageRating: null, ratingCount: 0, reviewCount: 0, myHasPublicReview: true, myHasPrivateNotes: false },
+        { id: notesOnlyBook.id, myPublicRating: null, myPrivateRating: null, averageRating: null, ratingCount: 0, reviewCount: 0, myHasPublicReview: false, myHasPrivateNotes: true }
+      ])
     })
 
     it('should only return ratings from the requested library', async () => {
@@ -295,7 +328,7 @@ describe('ReviewController', () => {
       expect(bookPayload.items.map((item) => item.id)).to.deep.equal([book.id])
 
       const podcastPayload = await getLibraryRatings(user, podcastLibrary)
-      expect(podcastPayload.items).to.deep.equal([{ id: podcast.id, myPublicRating: null, myPrivateRating: 3, averageRating: null, ratingCount: 0 }])
+      expect(podcastPayload.items).to.deep.equal([{ id: podcast.id, myPublicRating: null, myPrivateRating: 3, averageRating: null, ratingCount: 0, reviewCount: 0, myHasPublicReview: false, myHasPrivateNotes: false }])
       expect(podcastPayload.authors).to.deep.equal([])
     })
 

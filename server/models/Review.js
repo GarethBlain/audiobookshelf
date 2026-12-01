@@ -76,13 +76,13 @@ class Review extends Model {
   }
 
   /**
-   * Average and number of the other users' public ratings per entity. The user's own rating is left out,
-   * so the average says what everyone else thinks.
+   * Average and number of the other users' public ratings per entity, and how many of them wrote a public review.
+   * The user's own review is left out, so the average says what everyone else thinks.
    *
    * @param {ReviewEntityType[]} entityTypes
    * @param {string[]} entityIds
    * @param {string} userId the user asking
-   * @returns {Promise<Map<string, {averageRating:number, ratingCount:number}>>} keyed by entity id
+   * @returns {Promise<Map<string, {averageRating:number|null, ratingCount:number, reviewCount:number}>>} keyed by entity id
    */
   static async getPublicRatingStats(entityTypes, entityIds, userId) {
     const stats = new Map()
@@ -93,16 +93,18 @@ class Review extends Model {
         entityType: entityTypes,
         entityId: entityIds,
         userId: { [Op.ne]: userId },
-        publicRating: { [Op.ne]: null }
+        [Op.or]: [{ publicRating: { [Op.ne]: null } }, { publicReview: { [Op.ne]: null } }]
       },
-      attributes: ['entityId', [this.sequelize.fn('AVG', this.sequelize.col('publicRating')), 'averageRating'], [this.sequelize.fn('COUNT', this.sequelize.col('publicRating')), 'ratingCount']],
+      attributes: ['entityId', [this.sequelize.fn('AVG', this.sequelize.col('publicRating')), 'averageRating'], [this.sequelize.fn('COUNT', this.sequelize.col('publicRating')), 'ratingCount'], [this.sequelize.fn('COUNT', this.sequelize.col('publicReview')), 'reviewCount']],
       group: ['entityId'],
       raw: true
     })
     for (const row of /** @type {any[]} */ (rows)) {
+      const ratingCount = Number(row.ratingCount)
       stats.set(row.entityId, {
-        averageRating: Math.round(Number(row.averageRating) * 10) / 10,
-        ratingCount: Number(row.ratingCount)
+        averageRating: ratingCount ? Math.round(Number(row.averageRating) * 10) / 10 : null,
+        ratingCount,
+        reviewCount: Number(row.reviewCount)
       })
     }
     return stats
@@ -110,12 +112,13 @@ class Review extends Model {
 
   /**
    * Ratings of every book, podcast, author or series in a library: the user's own ratings and the average of the
-   * other users' public ratings. Other users' private ratings are never included.
+   * other users' public ratings, with how many of the others wrote a public review and whether the user wrote a
+   * review or notes of their own. Other users' private ratings and notes are never included.
    *
    * @param {ReviewEntityType} entityType
    * @param {string} libraryId
    * @param {string} userId
-   * @returns {Promise<{id:string, myPublicRating:number|null, myPrivateRating:number|null, averageRating:number|null, ratingCount:number}[]>}
+   * @returns {Promise<{id:string, myPublicRating:number|null, myPrivateRating:number|null, averageRating:number|null, ratingCount:number, reviewCount:number, myHasPublicReview:boolean, myHasPrivateNotes:boolean}[]>}
    */
   static async getLibraryRatings(entityType, libraryId, userId) {
     const { author, series, libraryItem } = this.sequelize.models
@@ -124,33 +127,44 @@ class Review extends Model {
     const entityIdsInLibrary = libraryModel ? `SELECT id FROM ${libraryModel.getTableName()} WHERE libraryId = :libraryId` : `SELECT mediaId FROM ${libraryItem.getTableName()} WHERE libraryId = :libraryId`
     const myRating = (column) => this.sequelize.literal(`MAX(CASE WHEN userId = :userId THEN ${column} END)`)
     const othersPublicRating = 'CASE WHEN userId != :userId THEN publicRating END'
+    const othersPublicReview = 'CASE WHEN userId != :userId THEN publicReview END'
+    const myText = (column) => this.sequelize.literal(`MAX(CASE WHEN userId = :userId AND ${column} IS NOT NULL THEN 1 ELSE 0 END)`)
 
     const rows = await this.findAll({
       where: {
         entityType,
         entityId: { [Op.in]: this.sequelize.literal(`(${entityIdsInLibrary})`) },
-        [Op.or]: [{ publicRating: { [Op.ne]: null } }, { userId }]
+        [Op.or]: [{ publicRating: { [Op.ne]: null } }, { publicReview: { [Op.ne]: null } }, { userId }]
       },
       attributes: [
         'entityId',
         [this.sequelize.literal(`AVG(${othersPublicRating})`), 'averageRating'],
         [this.sequelize.literal(`COUNT(${othersPublicRating})`), 'ratingCount'],
+        [this.sequelize.literal(`COUNT(${othersPublicReview})`), 'reviewCount'],
         [myRating('publicRating'), 'myPublicRating'],
-        [myRating('privateRating'), 'myPrivateRating']
+        [myRating('privateRating'), 'myPrivateRating'],
+        [myText('publicReview'), 'myHasPublicReview'],
+        [myText('privateNotes'), 'myHasPrivateNotes']
       ],
       group: ['entityId'],
       replacements: { libraryId, userId },
       raw: true
     })
-    return /** @type {any[]} */ (rows)
-      .filter((row) => row.ratingCount || row.myPublicRating || row.myPrivateRating)
-      .map((row) => ({
-        id: row.entityId,
-        myPublicRating: row.myPublicRating,
-        myPrivateRating: row.myPrivateRating,
-        averageRating: row.ratingCount ? Math.round(Number(row.averageRating) * 10) / 10 : null,
-        ratingCount: Number(row.ratingCount)
-      }))
+    return (
+      /** @type {any[]} */ (rows)
+        // The user's own notes or review count even without stars, so lists can show that they wrote something
+        .filter((row) => row.ratingCount || row.myPublicRating || row.myPrivateRating || row.myHasPublicReview || row.myHasPrivateNotes)
+        .map((row) => ({
+          id: row.entityId,
+          myPublicRating: row.myPublicRating,
+          myPrivateRating: row.myPrivateRating,
+          averageRating: row.ratingCount ? Math.round(Number(row.averageRating) * 10) / 10 : null,
+          ratingCount: Number(row.ratingCount),
+          reviewCount: Number(row.reviewCount),
+          myHasPublicReview: !!row.myHasPublicReview,
+          myHasPrivateNotes: !!row.myHasPrivateNotes
+        }))
+    )
   }
 
   /**
